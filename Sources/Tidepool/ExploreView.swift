@@ -113,7 +113,10 @@ struct ExploreView: View {
             if node.unreadable { Text("needs access").font(.caption).foregroundStyle(Theme.sun) }
             Spacer()
             Text(node.unreadable && node.children.isEmpty ? "—" : formatBytes(node.bytes)).monospacedDigit()
-            ProgressView(value: min(max(share, 0), 1)).frame(width: 120)
+            // Drawn by hand: the system bar turns grey inside a list.
+            Capsule().fill(Theme.poolHigh).frame(width: 120, height: 6)
+                .overlay(alignment: .leading) { Capsule().fill(Theme.coral).frame(width: 120 * min(max(share, 0), 1)) }
+                .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
         .onTapGesture {
