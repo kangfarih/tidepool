@@ -37,3 +37,7 @@ The app is signed ad hoc, so macOS asks for folder access again after each rebui
 - [Using Tidepool](docs/usage.md)
 - [What it removes, and what it never does](docs/safety.md)
 - [Development](docs/development.md)
+
+## License
+
+[MIT](LICENSE)
