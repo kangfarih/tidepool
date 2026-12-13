@@ -200,7 +200,7 @@ struct CleanView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let result = model.result {
                 Text("Removed \(result.removed) items, up to \(formatBytes(result.removedBytes))").font(.title3)
-                if !permanent { Text("Space is freed once you empty the Trash.").foregroundStyle(.secondary) }
+                if result.trashed > 0 { Text("Space is freed once you empty the Trash.").foregroundStyle(.secondary) }
                 ForEach(result.skipped, id: \.0) { Text("Skipped \($0.0): \($0.1)") }
                 if !result.failures.isEmpty {
                     Text("\(result.failures.count) items could not be removed:")

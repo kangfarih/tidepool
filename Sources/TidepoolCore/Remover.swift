@@ -5,6 +5,8 @@ public enum RemovalMode: String, Sendable { case trash, permanent }
 public struct RemovalResult: Sendable {
     public var removedBytes: Int64 = 0
     public var removed = 0
+    /// Items now waiting in the Trash, still using space.
+    public var trashed = 0
     public var failures: [(URL, String)] = []
     public var skipped: [(String, String)] = []
     public init() {}
@@ -84,6 +86,7 @@ public struct Remover: Sendable {
                     else { try FileManager.default.removeItem(at: url) }
                     result.removed += 1
                     result.removedBytes += bytes
+                    if effective == .trash { result.trashed += 1 }
                     write(effective, bytes, "removed", url)
                 } catch {
                     result.failures.append((url, error.localizedDescription))
