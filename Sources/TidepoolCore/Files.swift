@@ -1,0 +1,49 @@
+import Foundation
+
+public var userHome: URL {
+    URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()).standardizedFileURL
+}
+
+public func formatBytes(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+}
+
+public func isLink(_ path: String) -> Bool {
+    var info = stat()
+    return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
+}
+
+/// Counts each hard-linked file once across parallel walks.
+public final class LinkRegistry: @unchecked Sendable {
+    private var seen = Set<String>()
+    private let lock = NSLock()
+    public init() {}
+    func first(device: Int32, inode: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return seen.insert("\(device):\(inode)").inserted
+    }
+}
+
+/// Allocated size of a tree. Never follows links or leaves the volume.
+public func allocatedSize(_ path: String, links: LinkRegistry = LinkRegistry()) -> (bytes: Int64, unreadable: Bool) {
+    var total: Int64 = 0
+    var unreadable = false
+    let cPath = strdup(path)
+    defer { free(cPath) }
+    var argv: [UnsafeMutablePointer<CChar>?] = [cPath, nil]
+    guard let stream = fts_open(&argv, FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR, nil) else { return (0, true) }
+    defer { fts_close(stream) }
+    while let entry = fts_read(stream) {
+        switch Int32(entry.pointee.fts_info) {
+        case FTS_DP: continue
+        case FTS_DNR, FTS_ERR, FTS_NS:
+            if entry.pointee.fts_errno == EPERM || entry.pointee.fts_errno == EACCES { unreadable = true }
+        default:
+            guard let info = entry.pointee.fts_statp?.pointee else { continue }
+            if (info.st_mode & S_IFMT) != S_IFDIR, info.st_nlink > 1,
+               !links.first(device: info.st_dev, inode: info.st_ino) { continue }
+            total += Int64(info.st_blocks) * 512
+        }
+    }
+    return (total, unreadable)
+}
