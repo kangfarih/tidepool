@@ -29,6 +29,10 @@ struct TidepoolApp: App {
 struct RootView: View {
     enum Screen: String, CaseIterable, Identifiable { case clean = "Clean", explore = "Explore", apps = "Apps", status = "Status"; var id: Self { self } }
     @State private var screen: Screen? = .clean
+    // Owned here so that results survive switching screens.
+    @StateObject private var clean = CleanModel()
+    @StateObject private var explore = ExploreModel()
+    @StateObject private var apps = AppsModel()
 
     var body: some View {
         NavigationSplitView {
@@ -36,9 +40,9 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(150)
         } detail: {
             switch screen ?? .clean {
-            case .clean: CleanView()
-            case .explore: ExploreView()
-            case .apps: AppsView()
+            case .clean: CleanView(model: clean)
+            case .explore: ExploreView(model: explore)
+            case .apps: AppsView(model: apps)
             case .status: StatusView()
             }
         }

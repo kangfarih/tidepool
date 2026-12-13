@@ -39,7 +39,7 @@ import TidepoolCore
 }
 
 struct CleanView: View {
-    @StateObject private var model = CleanModel()
+    @ObservedObject var model: CleanModel
     @AppStorage("permanentDelete") private var permanent = false
     @State private var confirming = false
 

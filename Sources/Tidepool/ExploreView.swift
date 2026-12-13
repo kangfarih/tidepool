@@ -57,7 +57,7 @@ import TidepoolCore
 }
 
 struct ExploreView: View {
-    @StateObject private var model = ExploreModel()
+    @ObservedObject var model: ExploreModel
     @State private var pending: Node?
 
     var body: some View {

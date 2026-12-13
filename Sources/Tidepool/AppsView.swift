@@ -30,6 +30,7 @@ struct Leftover: Identifiable {
     }
 
     func load() async {
+        guard !loading else { return }
         loading = true
         apps = await AppInventory(home: userHome).apps()
         loading = false
@@ -59,7 +60,7 @@ struct Leftover: Identifiable {
 }
 
 struct AppsView: View {
-    @StateObject private var model = AppsModel()
+    @ObservedObject var model: AppsModel
     @State private var confirming = false
 
     var body: some View {
@@ -70,6 +71,7 @@ struct AppsView: View {
                     Picker("Sort", selection: $model.order) {
                         ForEach(AppsModel.Order.allCases, id: \.self) { Text($0.rawValue) }
                     }.fixedSize()
+                    Button("Refresh") { Task { await model.load() } }.disabled(model.loading)
                 }.padding(8)
                 if model.loading {
                     CrabLoader(label: "Reading apps…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,7 +92,7 @@ struct AppsView: View {
             }.frame(minWidth: 320)
             detail.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task { await model.load() }
+        .task { if model.apps.isEmpty { await model.load() } }
         .onChange(of: model.selection) { Task { await model.showLeftovers() } }
         .alert("Uninstall", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {} message: {
             Text(model.message ?? "")
