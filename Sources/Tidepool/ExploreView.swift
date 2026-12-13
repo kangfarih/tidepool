@@ -72,8 +72,7 @@ struct ExploreView: View {
             }.padding()
             if model.scanning {
                 VStack(spacing: 8) {
-                    ProgressView()
-                    Text("\(model.scanned) files, \(formatBytes(model.scannedBytes))").monospacedDigit()
+                    CrabLoader(label: "\(model.scanned) files, \(formatBytes(model.scannedBytes))")
                     Button("Cancel") { model.cancel() }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let tree = model.tree {

@@ -72,7 +72,7 @@ struct AppsView: View {
                     }.fixedSize()
                 }.padding(8)
                 if model.loading {
-                    ProgressView("Reading apps…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CrabLoader(label: "Reading apps…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(model.visible, selection: $model.selection) { app in
                         HStack {

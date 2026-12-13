@@ -46,9 +46,9 @@ struct CleanView: View {
     var body: some View {
         VStack(spacing: 0) {
             if model.cleaning {
-                ProgressView("Cleaning…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                CrabLoader(label: "Cleaning…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.scanning {
-                ProgressView("Scanning…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                CrabLoader(label: "Scanning…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.findings.isEmpty {
                 Button("Scan your Mac") { Task { await model.scan() } }
                     .controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
