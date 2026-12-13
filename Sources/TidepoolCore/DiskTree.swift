@@ -9,7 +9,7 @@ public final class Node: Identifiable, @unchecked Sendable {
     public var unreadable = false
     public weak var parent: Node?
     public var isSummary = false
-    public var id: String { isSummary ? path + "/\u{0}small" : path }
+    public var id: String { isSummary ? path + "/:smaller-files" : path }
     public var url: URL { URL(fileURLWithPath: path) }
     init(name: String, path: String, isDirectory: Bool) {
         self.name = name; self.path = path; self.isDirectory = isDirectory

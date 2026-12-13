@@ -31,6 +31,10 @@ enum CommandLineChecks {
             let s = sampler.sample()
             print("cpu \(Int(s.cpuPercent))%  mem \(s.memUsed)/\(s.memTotal)  disk \(s.diskFree)/\(s.diskTotal)  battery \(s.batteryPercent.map(String.init) ?? "-")  net \(s.netInPerSec)/\(s.netOutPerSec)")
             for row in s.top { print("\(row.pid)\t\(row.cpu)%\t\(row.name)") }
+        case "--rows" where args.count == 2:
+            let top = try? await DiskTree().scan(URL(fileURLWithPath: args[1]).standardizedFileURL)
+            let count = await MainActor.run { () -> Int in let m = ExploreModel(); m.tree = top; m.expanded = Set(top?.children.map(\.id) ?? []); return m.rows.count }
+            print("rows \(count)")
         default:
             // An unknown flag must not open the window.
             guard let flag = args.first, flag.hasPrefix("--") else { return false }
