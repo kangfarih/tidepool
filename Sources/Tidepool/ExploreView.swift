@@ -61,29 +61,39 @@ struct ExploreView: View {
     @State private var pending: Node?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(model.root.path).lineLimit(1).truncationMode(.middle)
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder.fill").foregroundStyle(Theme.coral)
+                Text((model.root.path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                Button("Home") { model.root = userHome; model.scan() }
-                Button("Whole disk") { model.root = URL(fileURLWithPath: "/System/Volumes/Data"); model.scan() }
-                Button("Choose…", action: choose)
-                Button(model.tree == nil ? "Scan" : "Rescan") { model.scan() }.disabled(model.scanning)
-            }.padding()
+                Button("Home") { model.root = userHome; model.scan() }.buttonStyle(.tideQuiet)
+                Button("Whole disk") { model.root = URL(fileURLWithPath: "/System/Volumes/Data"); model.scan() }.buttonStyle(.tideQuiet)
+                Button("Choose…", action: choose).buttonStyle(.tideQuiet)
+                Button(model.tree == nil ? "Scan" : "Rescan") { model.scan() }.buttonStyle(.tide).disabled(model.scanning)
+            }
+            .padding(10)
+            .card()
             if model.scanning {
                 VStack(spacing: 8) {
                     CrabLoader(label: "\(model.scanned) files, \(formatBytes(model.scannedBytes))")
-                    Button("Cancel") { model.cancel() }
+                    Button("Cancel") { model.cancel() }.buttonStyle(.tideQuiet)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let tree = model.tree {
-                if tree.unreadable { Text("Needs access to read this folder").foregroundStyle(.orange) }
-                List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth) }
-                Text("Total \(formatBytes(tree.bytes))").font(.headline).padding(8)
+                if tree.unreadable { Text("Needs access to read this folder").foregroundStyle(Theme.sun) }
+                List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth).listRowBackground(Color.clear) }
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .card()
+                Text("Total \(formatBytes(tree.bytes))").foregroundStyle(Theme.mist).monospacedDigit()
             } else {
-                Text("Scan a folder to see what takes space. The whole disk needs Full Disk Access.")
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 14) {
+                    RippleHero(symbol: "folder")
+                    Text("See what takes space. The whole disk needs Full Disk Access.").foregroundStyle(Theme.mist)
+                    Button("Scan home folder") { model.root = userHome; model.scan() }.buttonStyle(.tideLarge)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .padding(.horizontal, 24).padding(.bottom, 12)
         .confirmationDialog("Move “\(pending?.name ?? "")” to Trash?",
                             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             Button("Move to Trash", role: .destructive) { if let node = pending { Task { await model.trash(node) } }; pending = nil }
@@ -95,10 +105,12 @@ struct ExploreView: View {
         let share = Double(node.bytes) / Double(max(node.parent?.bytes ?? 1, 1))
         let open = model.expanded.contains(node.id)
         return HStack {
-            Image(systemName: node.isDirectory ? (open ? "chevron.down" : "chevron.right") : "doc")
-                .frame(width: 14).padding(.leading, CGFloat(depth) * 16)
-            Text(node.name).lineLimit(1).foregroundStyle(node.isSummary ? .secondary : .primary)
-            if node.unreadable { Text("needs access").font(.caption).foregroundStyle(.orange) }
+            Image(systemName: open ? "chevron.down" : "chevron.right")
+                .font(.caption).foregroundStyle(Theme.mist).frame(width: 12).opacity(node.isDirectory ? 1 : 0)
+                .padding(.leading, CGFloat(depth) * 16)
+            Image(systemName: node.isDirectory ? "folder.fill" : "doc").foregroundStyle(Theme.coral).frame(width: 18)
+            Text(node.name).lineLimit(1).foregroundStyle(node.isSummary ? Theme.mist : Theme.foam)
+            if node.unreadable { Text("needs access").font(.caption).foregroundStyle(Theme.sun) }
             Spacer()
             Text(node.unreadable && node.children.isEmpty ? "—" : formatBytes(node.bytes)).monospacedDigit()
             ProgressView(value: min(max(share, 0), 1)).frame(width: 120)

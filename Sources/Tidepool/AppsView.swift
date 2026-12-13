@@ -70,8 +70,8 @@ struct AppsView: View {
                     TextField("Search", text: $model.search)
                     Picker("Sort", selection: $model.order) {
                         ForEach(AppsModel.Order.allCases, id: \.self) { Text($0.rawValue) }
-                    }.fixedSize()
-                    Button("Refresh") { Task { await model.load() } }.disabled(model.loading)
+                    }.fixedSize().labelsHidden()
+                    Button("Refresh") { Task { await model.load() } }.buttonStyle(.tideQuiet).disabled(model.loading)
                 }.padding(8)
                 if model.loading {
                     CrabLoader(label: "Reading apps…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -82,16 +82,17 @@ struct AppsView: View {
                             VStack(alignment: .leading) {
                                 Text(app.name)
                                 Text(app.lastUsed.map { "Last used \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Last use unknown")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(Theme.mist)
                             }
                             Spacer()
                             Text(formatBytes(app.bytes)).monospacedDigit()
-                        }.tag(app.id)
-                    }
+                        }.tag(app.id).listRowBackground(Color.clear)
+                    }.scrollContentBackground(.hidden)
                 }
-            }.frame(minWidth: 320)
-            detail.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+            }.frame(minWidth: 320).card()
+            detail.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity).card().padding(.leading, 10)
         }
+        .padding(.horizontal, 24).padding(.bottom, 16)
         .task { if model.apps.isEmpty { await model.load() } }
         .onChange(of: model.selection) { Task { await model.showLeftovers() } }
         .alert("Uninstall", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {} message: {
@@ -101,12 +102,15 @@ struct AppsView: View {
 
     @ViewBuilder var detail: some View {
         if let app = model.selected {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(app.name).font(.title2)
-                Text("\(app.bundleID)\(app.version.map { " · \($0)" } ?? "")").font(.caption).textSelection(.enabled)
-                Text("\(app.url.path) · \(formatBytes(app.bytes))").font(.caption)
+            VStack(spacing: 10) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path)).resizable().frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
+                Text(app.name).font(.system(size: 22, weight: .semibold, design: .rounded)).lineLimit(1)
+                Text("\(app.version.map { "Version \($0) · " } ?? "")\(formatBytes(app.bytes))").foregroundStyle(Theme.mist)
+                Text("\(app.bundleID)\n\(app.url.path)").font(.caption).foregroundStyle(Theme.mist)
+                    .multilineTextAlignment(.center).textSelection(.enabled)
                 if model.leftovers.isEmpty {
-                    Text("No leftover files found by app ID.").foregroundStyle(.secondary)
+                    Text("No leftover files found by app ID.").foregroundStyle(Theme.mist).frame(maxHeight: .infinity)
                 } else {
                     List(model.leftovers) { item in
                         Toggle(isOn: Binding(
@@ -118,18 +122,20 @@ struct AppsView: View {
                                 Text(formatBytes(item.bytes)).monospacedDigit()
                             }
                         }
+                        .listRowBackground(Color.clear)
                     }
+                    .scrollContentBackground(.hidden)
+                    .card(Theme.poolHigh)
                 }
-                if app.running { Text("Quit \(app.name) first").foregroundStyle(.orange) }
-                Button("Uninstall…", role: .destructive) { confirming = true }.disabled(app.running)
-                Spacer()
+                if app.running { Text("Quit \(app.name) first").foregroundStyle(Theme.sun) }
+                Button("Uninstall…") { confirming = true }.buttonStyle(.tideLarge).disabled(app.running)
             }
             .padding()
             .confirmationDialog("Move \(app.name) and \(model.ticked.count) related items to Trash?", isPresented: $confirming) {
                 Button("Move to Trash", role: .destructive) { Task { await model.uninstall(app) } }
             }
         } else {
-            Text("Pick an app").foregroundStyle(.secondary)
+            Text("Pick an app").foregroundStyle(Theme.mist)
         }
     }
 }

@@ -8,9 +8,13 @@ import TidepoolCore
     @Published var scanning = false
     @Published var cleaning = false
     @Published var result: RemovalResult?
+    // View state lives here so it survives switching tabs.
+    @Published var reviewing = false
+    @Published var open: Set<String> = [TidepoolCore.Group.developer.rawValue]
 
     func scan() async {
         scanning = true
+        reviewing = false
         findings = await Scanner(home: userHome).scan()
         files = []
         selected = Set(findings.filter { $0.item.defaultOn && $0.blockedBy == nil && $0.bytes > 0 }.map(\.id))
@@ -24,6 +28,7 @@ import TidepoolCore
         result = await Task.detached { await remover.remove(findings, mode: mode) }.value
         cleaning = false
         await scan()
+        reviewing = true
     }
 
     var chosen: [Finding] {
@@ -36,6 +41,7 @@ import TidepoolCore
         }
     }
     var total: Int64 { chosen.reduce(0) { $0 + $1.bytes } }
+    var skipped: Int { findings.filter { $0.item.kind != .report && ($0.blockedBy != nil || $0.needsAccess) }.count }
 }
 
 struct CleanView: View {
@@ -44,32 +50,125 @@ struct CleanView: View {
     @State private var confirming = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        SwiftUI.Group {
             if model.cleaning {
-                CrabLoader(label: "Cleaning…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                CrabLoader(label: "Cleaning…")
             } else if model.scanning {
-                CrabLoader(label: "Scanning…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                CrabLoader(label: "Scanning…")
             } else if model.findings.isEmpty {
-                Button("Scan your Mac") { Task { await model.scan() } }
-                    .controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
+                start
+            } else if model.reviewing {
+                review
             } else {
-                List {
-                    ForEach(TidepoolCore.Group.allCases, id: \.self) { group in
-                        let rows = model.findings.filter { $0.item.group == group }
-                        if !rows.isEmpty { Section(group.rawValue) { ForEach(rows) { row($0) } } }
-                    }
-                }
-                HStack {
-                    Button("Scan again") { Task { await model.scan() } }
-                    Spacer()
-                    Toggle("Delete permanently", isOn: $permanent).toggleStyle(.checkbox)
-                    Text("\(formatBytes(model.total)) selected").font(.headline)
-                    Button("Clean…") { confirming = true }.disabled(model.chosen.isEmpty)
-                }.padding()
+                overview
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $confirming) { confirmation }
         .sheet(isPresented: Binding(get: { model.result != nil }, set: { if !$0 { model.result = nil } })) { summary }
+    }
+
+    var start: some View {
+        VStack(spacing: 14) {
+            RippleHero()
+            Text("See what you can reclaim").font(.system(size: 22, weight: .semibold, design: .rounded))
+            Button("Scan") { Task { await model.scan() } }.buttonStyle(.tideLarge)
+        }
+    }
+
+    var overview: some View {
+        VStack(spacing: 10) {
+            RippleHero()
+            Text("\(formatBytes(model.total)) to reclaim")
+                .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text(model.skipped == 0 ? "Everything found can be cleaned"
+                 : "\(model.skipped) \(model.skipped == 1 ? "item is" : "items are") skipped or partly hidden: an app is open or access is needed")
+                .foregroundStyle(Theme.mist)
+            Button("Review") { model.reviewing = true }.buttonStyle(.tideLarge).padding(.top, 6)
+            Button("Scan again") { Task { await model.scan() } }.buttonStyle(.plain).foregroundStyle(Theme.mist)
+        }
+        .padding()
+    }
+
+    var review: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { model.reviewing = false } label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(.tideQuiet).accessibilityLabel("Back")
+                Text("Ready to clean").font(.system(size: 22, weight: .semibold, design: .rounded))
+                Spacer()
+                Button("Scan again") { Task { await model.scan() } }.buttonStyle(.tideQuiet)
+            }
+            .padding(.horizontal, 24).padding(.bottom, 8)
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(TidepoolCore.Group.allCases, id: \.self) { group in
+                        let rows = model.findings.filter { $0.item.group == group }
+                        if !rows.isEmpty { groupCard(group, rows) }
+                    }
+                }
+                .padding(.horizontal, 24).padding(.bottom, 12)
+            }
+            HStack(spacing: 14) {
+                Toggle("Delete permanently", isOn: $permanent).toggleStyle(.checkbox)
+                Spacer()
+                Text("\(formatBytes(model.total)) selected").foregroundStyle(Theme.mist).monospacedDigit()
+                Button(actionTitle) { confirming = true }.buttonStyle(.tideLarge).disabled(model.chosen.isEmpty)
+            }
+            .padding(.horizontal, 24).padding(.vertical, 12)
+            .background(Theme.pool)
+        }
+    }
+
+    /// Says what will really happen to the current selection.
+    var actionTitle: String {
+        let size = formatBytes(model.total)
+        if model.chosen.contains(where: { $0.item.kind == .trash }) { return "Clean \(size)…" }
+        // Installers go to the Trash even when permanent deletion is on.
+        if permanent && model.chosen.contains(where: { $0.item.kind != .installers }) {
+            return model.chosen.contains(where: { $0.item.kind == .installers }) ? "Clean \(size)…" : "Delete \(size)…"
+        }
+        return "Move \(size) to Trash…"
+    }
+
+    func groupCard(_ group: TidepoolCore.Group, _ rows: [Finding]) -> some View {
+        let (symbol, detail) = switch group {
+        case .developer: ("chevron.left.forwardslash.chevron.right", "Caches your tools rebuild or download again")
+        case .apps: ("macwindow", "Caches of the apps you use")
+        case .files: ("doc", "Installers and the Trash")
+        case .sizeOnly: ("eye", "Tidepool never removes these")
+        }
+        let open = model.open.contains(group.rawValue)
+        // Size-only rows can never be chosen, so their card shows what they hold.
+        let bytes = group == .sizeOnly ? rows.reduce(0) { $0 + $1.bytes }
+            : model.chosen.filter { $0.item.group == group }.reduce(0) { $0 + $1.bytes }
+        return VStack(spacing: 0) {
+            Button {
+                if open { model.open.remove(group.rawValue) } else { model.open.insert(group.rawValue) }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: symbol).font(.title3).foregroundStyle(Theme.coral).frame(width: 28)
+                    VStack(alignment: .leading) {
+                        Text(group.rawValue).fontWeight(.semibold)
+                        Text(detail).font(.caption).foregroundStyle(Theme.mist)
+                    }
+                    Spacer()
+                    Text(formatBytes(bytes)).monospacedDigit()
+                    Image(systemName: open ? "chevron.up" : "chevron.down").foregroundStyle(Theme.mist)
+                }
+                .padding(12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? "expanded" : "collapsed")
+            if open {
+                VStack(spacing: 10) { ForEach(rows) { row($0) } }
+                    .padding(12)
+                    .background(Theme.poolHigh.opacity(0.6))
+            }
+        }
+        .background(Theme.pool)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     var confirmation: some View {
@@ -94,7 +193,7 @@ struct CleanView: View {
                     Task { await model.clean(permanent ? .permanent : .trash) }
                 }
             }
-        }.padding(20).frame(width: 420)
+        }.padding(20).frame(width: 420).background(Theme.pool).foregroundStyle(Theme.foam)
     }
 
     var summary: some View {
@@ -111,7 +210,7 @@ struct CleanView: View {
                 }
             }
             HStack { Spacer(); Button("Done") { model.result = nil }.keyboardShortcut(.defaultAction) }
-        }.padding(20).frame(width: 480)
+        }.padding(20).frame(width: 480).background(Theme.pool).foregroundStyle(Theme.foam)
     }
 
     func row(_ finding: Finding) -> some View {
@@ -135,9 +234,9 @@ struct CleanView: View {
             VStack(alignment: .leading) {
                 if finding.item.kind != .installers { Text(finding.item.title) }
                 Text(finding.item.relativePaths.map { "~/\($0)" }.joined(separator: ", ") + " · " + finding.item.note)
-                    .font(.caption).foregroundStyle(.secondary)
-                if let blocker = finding.blockedBy { Text("Quit \(blocker) first").font(.caption).foregroundStyle(.orange) }
-                if finding.needsAccess { Text("Needs access: allow Full Disk Access for all of it").font(.caption).foregroundStyle(.orange) }
+                    .font(.caption).foregroundStyle(Theme.mist)
+                if let blocker = finding.blockedBy { Text("Quit \(blocker) first").font(.caption).foregroundStyle(Theme.sun) }
+                if finding.needsAccess { Text("Needs access: allow Full Disk Access for all of it").font(.caption).foregroundStyle(Theme.sun) }
             }
             Spacer()
             Text(finding.needsAccess && finding.bytes == 0 ? "—" : formatBytes(finding.bytes)).monospacedDigit()
