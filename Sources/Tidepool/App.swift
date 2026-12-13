@@ -31,7 +31,7 @@ struct RootView: View {
             case .clean: CleanView()
             case .explore: ExploreView()
             case .apps: AppsView()
-            case .status: Text("Not built yet")
+            case .status: StatusView()
             }
         }
     }

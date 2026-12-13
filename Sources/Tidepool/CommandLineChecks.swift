@@ -24,6 +24,13 @@ enum CommandLineChecks {
                 let left = inventory.leftovers(for: app)
                 print("\(app.bytes / 1024) KB\t\(app.name)\t\(app.bundleID)\tleftovers=\(left.count)\t\(left.map(\.lastPathComponent).joined(separator: " | "))")
             }
+        case "--status":
+            let sampler = MetricsSampler()
+            _ = sampler.sample()
+            try? await Task.sleep(for: .seconds(1))
+            let s = sampler.sample()
+            print("cpu \(Int(s.cpuPercent))%  mem \(s.memUsed)/\(s.memTotal)  disk \(s.diskFree)/\(s.diskTotal)  battery \(s.batteryPercent.map(String.init) ?? "-")  net \(s.netInPerSec)/\(s.netOutPerSec)")
+            for row in s.top { print("\(row.pid)\t\(row.cpu)%\t\(row.name)") }
         default:
             // An unknown flag must not open the window.
             guard let flag = args.first, flag.hasPrefix("--") else { return false }
