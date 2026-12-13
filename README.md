@@ -1,0 +1,39 @@
+# Tidepool
+
+A small macOS app that shows what is taking up space, and clears developer caches with care. Built with SwiftUI, no third-party packages.
+
+> Early version (0.1). Read [what it removes](docs/safety.md) before you clean anything.
+
+## Screens
+
+| Screen | What it does |
+|---|---|
+| **Clean** | Finds rebuildable caches, installers and the Trash. You review and confirm before anything is removed. |
+| **Explore** | Shows folders by size. You can move items in your home folder to the Trash. |
+| **Apps** | Lists installed apps and uninstalls one together with its leftover files. |
+| **Status** | CPU, memory, disk, battery, network and the busiest processes. |
+
+## Requirements
+
+- macOS 15 or later
+- Xcode 26 or a Swift 6.2 toolchain, to build
+
+It has been run on macOS 15.7 on Apple silicon only.
+
+## Build and run
+
+```bash
+bash scripts/bundle.sh
+```
+
+```bash
+open build/Tidepool.app
+```
+
+The app is signed ad hoc, so macOS asks for folder access again after each rebuild. To keep the access, sign with your own identity: `SIGN_ID="Apple Development: …" bash scripts/bundle.sh`.
+
+## Docs
+
+- [Using Tidepool](docs/usage.md)
+- [What it removes, and what it never does](docs/safety.md)
+- [Development](docs/development.md)

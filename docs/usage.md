@@ -1,0 +1,29 @@
+# Using Tidepool
+
+## Clean
+
+1. Press **Scan**. Nothing is changed by scanning.
+2. Read the total, then press **Review**.
+3. Open a card to see each item, its folder and its size. Tick what you want.
+4. Press the main button. It says what will happen: move to Trash, or delete.
+5. Check the list in the confirmation, then confirm.
+
+- "Quit X first" means the app or tool that owns a cache is running. Quit it and scan again.
+- Installers are never ticked for you. Pick them one file at a time.
+- Space moved to the Trash is freed when you empty the Trash.
+
+## Explore
+
+Scan your home folder, the whole disk or a folder you choose. Click a folder to open it. Right-click for **Reveal in Finder** or **Move to Trash**. Files under 1 MB are grouped as "smaller files".
+
+## Apps
+
+Pick an app to see its leftover files, untick any you want to keep, then press **Uninstall**. Quit the app first. Everything goes to the Trash.
+
+## Status
+
+Updates every two seconds while the screen is open. "Disk free" includes space macOS can reclaim by itself, so it can be higher than other tools show.
+
+## Access
+
+Some folders need permission. macOS asks, or you can add Tidepool under System Settings → Privacy & Security → Full Disk Access.
