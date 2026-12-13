@@ -18,6 +18,12 @@ enum CommandLineChecks {
             for node in top.children.prefix(20) { print("\(node.bytes / 1024) KB\t\(node.name)\(node.unreadable ? "  (needs access)" : "")") }
         case "--check-trash" where args.count == 2:
             print(Remover(home: userHome).checkUserChoice(URL(fileURLWithPath: args[1])) ?? "allowed")
+        case "--apps":
+            let inventory = AppInventory(home: userHome)
+            for app in await inventory.apps() {
+                let left = inventory.leftovers(for: app)
+                print("\(app.bytes / 1024) KB\t\(app.name)\t\(app.bundleID)\tleftovers=\(left.count)\t\(left.map(\.lastPathComponent).joined(separator: " | "))")
+            }
         default:
             // An unknown flag must not open the window.
             guard let flag = args.first, flag.hasPrefix("--") else { return false }

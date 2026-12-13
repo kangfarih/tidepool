@@ -110,6 +110,39 @@ public struct Remover: Sendable {
         }
     }
 
+    /// Moves an app and the picked leftovers to the Trash. Never deletes permanently.
+    public func uninstall(_ app: InstalledApp, items: [URL]) async -> RemovalResult {
+        var result = RemovalResult()
+        if AppInventory.isRunning(app.bundleID) {
+            result.skipped.append((app.name, "it is running"))
+            return result
+        }
+        let inventory = AppInventory(home: home)
+        let known = Set(inventory.leftovers(for: app).map(\.path))
+        let inApplications = inventory.bundles().contains { $0.path == app.url.path } && AppInventory.removable(app.bundleID)
+        // The app goes first: if it cannot be moved, its data stays.
+        for url in [app.url] + items {
+            let isApp = url.path == app.url.path
+            if isApp ? !inApplications : (!known.contains(url.path) || parentIsLinked(url)) {
+                result.failures.append((url, "not part of this app"))
+                write(.trash, 0, "refused", url)
+                if isApp { return result }
+                continue
+            }
+            let bytes = allocatedSize(url.path).bytes
+            do {
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                result.removed += 1; result.removedBytes += bytes
+                write(.trash, bytes, "removed", url)
+            } catch {
+                result.failures.append((url, error.localizedDescription + " You may need to remove it in Finder."))
+                write(.trash, bytes, "failed", url)
+                if isApp { return result }
+            }
+        }
+        return result
+    }
+
     func write(_ mode: RemovalMode, _ bytes: Int64, _ outcome: String, _ url: URL) {
         let line = "\(Date().ISO8601Format())\t\(mode.rawValue)\t\(bytes)\t\(outcome)\t\(url.path)\n"
         try? FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
