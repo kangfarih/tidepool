@@ -1,0 +1,93 @@
+import Foundation
+
+public enum RemovalMode: String, Sendable { case trash, permanent }
+
+public struct RemovalResult: Sendable {
+    public var removedBytes: Int64 = 0
+    public var removed = 0
+    public var failures: [(URL, String)] = []
+    public var skipped: [(String, String)] = []
+    public init() {}
+}
+
+/// The only code in the app that deletes anything.
+public struct Remover: Sendable {
+    let home: URL
+    let log: URL
+
+    public init(home: URL, log: URL? = nil) {
+        self.home = home.standardizedFileURL
+        self.log = log ?? home.appendingPathComponent("Library/Logs/Tidepool/removals.log")
+    }
+
+    /// True when any folder between home and the item's parent is a link.
+    func parentIsLinked(_ url: URL) -> Bool {
+        var current = url.deletingLastPathComponent().path
+        while current.count > home.path.count {
+            if isLink(current) { return true }
+            current = (current as NSString).deletingLastPathComponent
+        }
+        return false
+    }
+
+    /// Reason to refuse removing `url` for this catalogue row, or nil if allowed.
+    public func check(_ url: URL, for item: CatalogItem) -> String? {
+        if item.kind == .report { return "shown for size only" }
+        let path = url.path
+        if !path.hasPrefix("/") || path.split(separator: "/").contains("..") { return "not a clean absolute path" }
+        let allowed = item.relativePaths.contains { relative in
+            let root = home.appendingPathComponent(relative).path
+            guard path.hasPrefix(root + "/") else { return false }
+            let depth = path.dropFirst(root.count + 1).split(separator: "/").count
+            if item.kind == .installers {
+                return depth <= 2 && installerExtensions.contains(url.pathExtension.lowercased()) && !isLink(path)
+            }
+            return depth == 1
+        }
+        if !allowed { return "outside the cleanable locations" }
+        if parentIsLinked(url) { return "reached through a linked folder" }
+        return nil
+    }
+
+    public func remove(_ findings: [Finding], mode: RemovalMode) async -> RemovalResult {
+        var result = RemovalResult()
+        let commands = processCommands()
+        for finding in findings {
+            let item = finding.item
+            if let blocker = runningBlocker(item.guardRule, commands: commands) {
+                result.skipped.append((item.title, "\(blocker) is running"))
+                continue
+            }
+            let effective: RemovalMode = item.kind == .trash ? .permanent : mode
+            for url in finding.paths {
+                if let reason = check(url, for: item) {
+                    result.failures.append((url, reason))
+                    write(effective, 0, "refused: \(reason)", url)
+                    continue
+                }
+                let bytes = allocatedSize(url.path).bytes
+                do {
+                    if effective == .trash { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+                    else { try FileManager.default.removeItem(at: url) }
+                    result.removed += 1
+                    result.removedBytes += bytes
+                    write(effective, bytes, "removed", url)
+                } catch {
+                    result.failures.append((url, error.localizedDescription))
+                    write(effective, bytes, "failed", url)
+                }
+            }
+        }
+        return result
+    }
+
+    func write(_ mode: RemovalMode, _ bytes: Int64, _ outcome: String, _ url: URL) {
+        let line = "\(Date().ISO8601Format())\t\(mode.rawValue)\t\(bytes)\t\(outcome)\t\(url.path)\n"
+        try? FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil) }
+        guard let handle = try? FileHandle(forWritingTo: log) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: Data(line.utf8))
+    }
+}

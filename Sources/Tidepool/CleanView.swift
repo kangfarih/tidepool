@@ -5,6 +5,8 @@ import TidepoolCore
     @Published var findings: [Finding] = []
     @Published var selected: Set<String> = []
     @Published var scanning = false
+    @Published var cleaning = false
+    @Published var result: RemovalResult?
 
     func scan() async {
         scanning = true
@@ -13,16 +15,29 @@ import TidepoolCore
         scanning = false
     }
 
+    func clean(_ mode: RemovalMode) async {
+        cleaning = true
+        let remover = Remover(home: userHome)
+        let findings = chosen
+        result = await Task.detached { await remover.remove(findings, mode: mode) }.value
+        cleaning = false
+        await scan()
+    }
+
     var chosen: [Finding] { findings.filter { selected.contains($0.id) } }
     var total: Int64 { chosen.reduce(0) { $0 + $1.bytes } }
 }
 
 struct CleanView: View {
     @StateObject private var model = CleanModel()
+    @AppStorage("permanentDelete") private var permanent = false
+    @State private var confirming = false
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.scanning {
+            if model.cleaning {
+                ProgressView("Cleaning…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.scanning {
                 ProgressView("Scanning…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.findings.isEmpty {
                 Button("Scan your Mac") { Task { await model.scan() } }
@@ -37,10 +52,50 @@ struct CleanView: View {
                 HStack {
                     Button("Scan again") { Task { await model.scan() } }
                     Spacer()
+                    Toggle("Delete permanently", isOn: $permanent).toggleStyle(.checkbox)
                     Text("\(formatBytes(model.total)) selected").font(.headline)
+                    Button("Clean…") { confirming = true }.disabled(model.selected.isEmpty)
                 }.padding()
             }
         }
+        .sheet(isPresented: $confirming) { confirmation }
+        .sheet(isPresented: Binding(get: { model.result != nil }, set: { if !$0 { model.result = nil } })) { summary }
+    }
+
+    var confirmation: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(permanent ? "Delete permanently?" : "Move to Trash?").font(.title2)
+            ForEach(model.chosen) { Text("\($0.item.title): \(formatBytes($0.bytes))") }
+            Text("Total: \(formatBytes(model.total))").font(.headline)
+            if model.selected.contains("trash") {
+                Text("Emptying the Trash cannot be undone.").foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { confirming = false }.keyboardShortcut(.cancelAction)
+                Button(permanent ? "Delete" : "Move to Trash", role: .destructive) {
+                    confirming = false
+                    Task { await model.clean(permanent ? .permanent : .trash) }
+                }
+            }
+        }.padding(20).frame(width: 420)
+    }
+
+    var summary: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let result = model.result {
+                Text("Removed \(result.removed) items, up to \(formatBytes(result.removedBytes))").font(.title3)
+                if !permanent { Text("Space is freed once you empty the Trash.").foregroundStyle(.secondary) }
+                ForEach(result.skipped, id: \.0) { Text("Skipped \($0.0): \($0.1)") }
+                if !result.failures.isEmpty {
+                    Text("\(result.failures.count) items could not be removed:")
+                    ScrollView {
+                        ForEach(result.failures, id: \.0) { Text("\($0.0.path): \($0.1)").font(.caption).textSelection(.enabled) }
+                    }.frame(maxHeight: 160)
+                }
+            }
+            HStack { Spacer(); Button("Done") { model.result = nil }.keyboardShortcut(.defaultAction) }
+        }.padding(20).frame(width: 480)
     }
 
     func row(_ finding: Finding) -> some View {
