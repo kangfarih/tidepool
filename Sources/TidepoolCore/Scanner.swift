@@ -4,9 +4,17 @@ public struct Finding: Identifiable, Sendable {
     public let item: CatalogItem
     public let paths: [URL]
     public let bytes: Int64
+    public let sizes: [URL: Int64]
     public let blockedBy: String?
     public let needsAccess: Bool
     public var id: String { item.id }
+
+    /// The same row limited to the files the user ticked.
+    public func only(_ picked: Set<URL>) -> Finding {
+        let kept = paths.filter { picked.contains($0) }
+        return Finding(item: item, paths: kept, bytes: kept.reduce(0) { $0 + (sizes[$1] ?? 0) },
+                       sizes: sizes, blockedBy: blockedBy, needsAccess: needsAccess)
+    }
 }
 
 public func processCommands() -> [String] {
@@ -24,16 +32,16 @@ public func processCommands() -> [String] {
 /// Name of the running app or tool that owns this cache, if any.
 public func runningBlocker(_ rule: RunGuard, commands: [String]) -> String? {
     for app in NSWorkspace.shared.runningApplications {
-        if let id = app.bundleIdentifier, rule.bundleIDPrefixes.contains(where: { id.hasPrefix($0) }) {
+        if let id = app.bundleIdentifier, id != "com.jetbrains.toolbox", rule.bundleIDPrefixes.contains(where: { id.hasPrefix($0) }) {
             return app.localizedName ?? id
         }
     }
     for command in commands {
         let tokens = command.split(separator: " ").map(String.init)
-        let names = tokens.prefix(3).map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
+        let names = tokens.filter { !$0.hasPrefix("-") }.prefix(6).map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
         for marker in rule.processMarkers {
             if names.contains(marker) { return marker }
-            if marker == "GradleDaemon", tokens.contains(where: { $0.hasSuffix(".GradleDaemon") }) { return "Gradle daemon" }
+            if marker == "GradleDaemon", tokens.contains(where: { $0.hasSuffix(".GradleDaemon") || $0.hasSuffix(".GradleWrapperMain") }) { return "Gradle" }
             if marker == "ms-playwright", command.contains("/ms-playwright/") { return "Playwright browser" }
         }
     }
@@ -64,6 +72,7 @@ public struct Scanner: Sendable {
         if roots.isEmpty { return nil }
         var paths: [URL] = []
         var bytes: Int64 = 0
+        var sizes: [URL: Int64] = [:]
         var denied = false
         let links = LinkRegistry()
         for root in roots {
@@ -76,18 +85,24 @@ public struct Scanner: Sendable {
             do { children = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) }
             catch { denied = true; continue }
             var candidates = children
+            if !item.subfolders.isEmpty {
+                candidates = children.filter { !isLink($0.path) }.flatMap { child in
+                    item.subfolders.map { child.appendingPathComponent($0) }
+                        .filter { FileManager.default.fileExists(atPath: $0.path) }
+                }
+            }
             if item.kind == .installers {
                 candidates += children.filter { !isLink($0.path) && $0.hasDirectoryPath && !installerExtensions.contains($0.pathExtension.lowercased()) }
                     .flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
-                candidates = candidates.filter { installerExtensions.contains($0.pathExtension.lowercased()) && !isLink($0.path) }
+                candidates = candidates.filter { installerExtensions.contains($0.pathExtension.lowercased()) && isRegularFile($0.path) }
             }
             for url in candidates {
                 let size = allocatedSize(url.path, links: links)
-                paths.append(url); bytes += size.bytes; denied = denied || size.unreadable
+                paths.append(url); sizes[url] = size.bytes; bytes += size.bytes; denied = denied || size.unreadable
             }
         }
         if paths.isEmpty && !denied { return nil }
-        return Finding(item: item, paths: paths, bytes: bytes,
+        return Finding(item: item, paths: paths, bytes: bytes, sizes: sizes,
                        blockedBy: item.kind == .report ? nil : runningBlocker(item.guardRule, commands: commands),
                        needsAccess: denied)
     }

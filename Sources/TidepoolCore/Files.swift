@@ -13,6 +13,11 @@ public func isLink(_ path: String) -> Bool {
     return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
 }
 
+public func isRegularFile(_ path: String) -> Bool {
+    var info = stat()
+    return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+}
+
 /// Counts each hard-linked file once across parallel walks.
 public final class LinkRegistry: @unchecked Sendable {
     private var seen = Set<String>()

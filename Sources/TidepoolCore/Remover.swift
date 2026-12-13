@@ -40,8 +40,9 @@ public struct Remover: Sendable {
             guard path.hasPrefix(root + "/") else { return false }
             let depth = path.dropFirst(root.count + 1).split(separator: "/").count
             if item.kind == .installers {
-                return depth <= 2 && installerExtensions.contains(url.pathExtension.lowercased()) && !isLink(path)
+                return depth <= 2 && installerExtensions.contains(url.pathExtension.lowercased()) && isRegularFile(path)
             }
+            if !item.subfolders.isEmpty { return depth == 2 && item.subfolders.contains(url.lastPathComponent) }
             return depth == 1
         }
         if !allowed { return "outside the cleanable locations" }
@@ -58,7 +59,7 @@ public struct Remover: Sendable {
                 result.skipped.append((item.title, "\(blocker) is running"))
                 continue
             }
-            let effective: RemovalMode = item.kind == .trash ? .permanent : mode
+            let effective: RemovalMode = item.kind == .trash ? .permanent : item.kind == .installers ? .trash : mode
             for url in finding.paths {
                 if let reason = check(url, for: item) {
                     result.failures.append((url, reason))
@@ -89,7 +90,12 @@ public struct Remover: Sendable {
         let homePath = home.path
         guard path.lowercased().hasPrefix(homePath.lowercased() + "/") else { return "only items inside your home folder can be moved" }
         let parts = path.dropFirst(homePath.count + 1).split(separator: "/").map { $0.lowercased() }
-        if parts == ["library"] { return "Library is protected" }
+        if parts.first == "library" {
+            if parts.count <= 2 { return "this Library folder is protected" }
+            let sensitive = ["keychains", "mobile documents", "cloudstorage", "mail", "messages", "photos",
+                             "preferences", "accounts", "containers", "group containers"]
+            if sensitive.contains(parts[1]) { return "\(parts[1]) is protected" }
+        }
         if let first = parts.first, [".ssh", ".gnupg", ".aws", ".trash"].contains(first) { return "\(first) is protected" }
         if isLink(path) { return "links are not moved" }
         if parentIsLinked(URL(fileURLWithPath: path)) { return "reached through a linked folder" }
@@ -97,9 +103,8 @@ public struct Remover: Sendable {
     }
 
     /// Moves a user-picked item to the Trash. Returns the reason if it was not moved.
-    public func trashUserChoice(_ url: URL) -> String? {
+    public func trashUserChoice(_ url: URL, bytes: Int64) -> String? {
         if let reason = checkUserChoice(url) { write(.trash, 0, "refused: \(reason)", url); return reason }
-        let bytes = allocatedSize(url.path).bytes
         do {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
             write(.trash, bytes, "removed", url)

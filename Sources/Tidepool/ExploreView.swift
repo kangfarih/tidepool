@@ -43,8 +43,12 @@ import TidepoolCore
         return out
     }
 
-    func trash(_ node: Node) {
-        if let reason = Remover(home: userHome).trashUserChoice(node.url) { message = reason; return }
+    func trash(_ node: Node) async {
+        let url = node.url, bytes = node.bytes
+        if let reason = await Task.detached(operation: { Remover(home: userHome).trashUserChoice(url, bytes: bytes) }).value {
+            message = reason
+            return
+        }
         var parent = node.parent
         parent?.children.removeAll { $0 === node }
         while let current = parent { current.bytes -= node.bytes; parent = current.parent }
@@ -83,7 +87,7 @@ struct ExploreView: View {
         }
         .confirmationDialog("Move “\(pending?.name ?? "")” to Trash?",
                             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-            Button("Move to Trash", role: .destructive) { if let pending { model.trash(pending) }; pending = nil }
+            Button("Move to Trash", role: .destructive) { if let node = pending { Task { await model.trash(node) } }; pending = nil }
         } message: { Text(pending.map { "\($0.path)\n\(formatBytes($0.bytes))" } ?? "") }
         .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {}
     }

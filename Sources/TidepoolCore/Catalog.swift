@@ -16,6 +16,8 @@ public struct CatalogItem: Identifiable, Sendable {
     public let relativePaths: [String]
     public let defaultOn: Bool
     public let guardRule: RunGuard
+    /// When set, only these folders inside each child are cleaned, never the child itself.
+    public var subfolders: [String] = []
 }
 
 public enum Catalog {
@@ -26,8 +28,15 @@ public enum Catalog {
                     defaultOn: on, guardRule: RunGuard(bundleIDPrefixes: apps, processMarkers: processes))
     }
 
+    // Product folders also hold Local History and terminal history, which cannot be rebuilt.
+    static let jetbrains: CatalogItem = {
+        var row = item("jetbrains", "JetBrains indexes", ["Library/Caches/JetBrains"], "Indexes are rebuilt on next open; history is kept", apps: ["com.jetbrains"])
+        row.subfolders = ["caches", "index", "compile-server", "tmp"]
+        return row
+    }()
+
     public static let items: [CatalogItem] = [
-        item("jetbrains", "JetBrains caches", ["Library/Caches/JetBrains"], "Indexes are rebuilt on next open", apps: ["com.jetbrains"]),
+        jetbrains,
         item("gradle", "Gradle caches", [".gradle/caches", ".gradle/wrapper/dists"], "Downloaded again on next build", processes: ["GradleDaemon"]),
         item("playwright", "Playwright browsers", ["Library/Caches/ms-playwright"], "Reinstall with playwright install", on: false, processes: ["ms-playwright"]),
         item("cargo", "Cargo registry", [".cargo/registry"], "Crates are downloaded again", processes: ["cargo"]),
