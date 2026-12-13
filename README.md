@@ -38,6 +38,10 @@ The app is signed ad hoc, so macOS asks for folder access again after each rebui
 - [What it removes, and what it never does](docs/safety.md)
 - [Development](docs/development.md)
 
+## Contributing
+
+Tidepool is open source. Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 [MIT](LICENSE)
