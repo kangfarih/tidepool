@@ -8,6 +8,7 @@ public struct Finding: Identifiable, Sendable {
     public let blockedBy: String?
     public let needsAccess: Bool
     public let identities: [URL: FileIdentity]
+    public let linked: Bool
     public var id: String { item.id }
 
     /// The same row limited to the files the user ticked.
@@ -15,7 +16,7 @@ public struct Finding: Identifiable, Sendable {
         let kept = paths.filter { picked.contains($0) }
         return Finding(item: item, paths: kept, bytes: kept.reduce(0) { $0 + (sizes[$1] ?? 0) },
                        sizes: sizes, blockedBy: blockedBy, needsAccess: needsAccess,
-                       identities: identities)
+                       identities: identities, linked: linked)
     }
 }
 
@@ -77,6 +78,7 @@ public struct Scanner: Sendable {
         var bytes: Int64 = 0
         var sizes: [URL: Int64] = [:]
         var denied = false
+        var linked = false
         let links = LinkRegistry()
         for root in roots {
             if item.kind == .report {
@@ -84,6 +86,8 @@ public struct Scanner: Sendable {
                 paths.append(root); bytes += size.bytes; denied = denied || size.unreadable
                 continue
             }
+            // A linked cache folder is left alone: its contents live somewhere else.
+            if isLink(root.path) || Remover(home: home).parentIsLinked(root) { linked = true; continue }
             let children: [URL]
             do { children = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) }
             catch { denied = true; continue }
@@ -96,19 +100,24 @@ public struct Scanner: Sendable {
             }
             if item.kind == .installers {
                 candidates += children.filter { !isLink($0.path) && $0.hasDirectoryPath && !installerExtensions.contains($0.pathExtension.lowercased()) }
-                    .flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
+                    .flatMap { folder -> [URL] in
+                        do { return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) }
+                        catch { denied = true; return [] }
+                    }
                 candidates = candidates.filter { installerExtensions.contains($0.pathExtension.lowercased()) && isRegularFile($0.path) }
             }
-            for url in candidates {
+            // A mounted drive is never cleaned, so it is not listed or counted.
+            for url in candidates where !holdsMountPoint(url.path) {
                 let size = allocatedSize(url.path, links: links)
                 paths.append(url); sizes[url] = size.bytes; bytes += size.bytes; denied = denied || size.unreadable
             }
         }
-        if paths.isEmpty && !denied { return nil }
+        if paths.isEmpty && !denied && !linked { return nil }
         return Finding(item: item, paths: paths, bytes: bytes, sizes: sizes,
                        blockedBy: item.kind == .report ? nil : runningBlocker(item.guardRule, commands: commands) ?? userOfFiles(paths, open: open),
                        needsAccess: denied,
                        identities: Dictionary(paths.compactMap { url in identity(of: url.path).map { (url, $0) } },
-                                              uniquingKeysWith: { first, _ in first }))
+                                              uniquingKeysWith: { first, _ in first }),
+                       linked: linked)
     }
 }

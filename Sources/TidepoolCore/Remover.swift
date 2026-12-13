@@ -47,6 +47,7 @@ public struct Remover: Sendable {
         }
         if !allowed { return "outside the cleanable locations" }
         if parentIsLinked(url) { return "reached through a linked folder" }
+        if holdsMountPoint(path) { return "contains a mounted drive" }
         return nil
     }
 
@@ -110,6 +111,7 @@ public struct Remover: Sendable {
         if let first = parts.first, [".ssh", ".gnupg", ".aws", ".trash"].contains(first) { return "\(first) is protected" }
         if isLink(path) { return "links are not moved" }
         if parentIsLinked(URL(fileURLWithPath: path)) { return "reached through a linked folder" }
+        if holdsMountPoint(path) { return "contains a mounted drive" }
         return nil
     }
 

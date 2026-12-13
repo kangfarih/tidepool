@@ -29,6 +29,21 @@ public func identity(of path: String) -> FileIdentity? {
     return lstat(path, &info) == 0 ? FileIdentity(device: info.st_dev, inode: info.st_ino) : nil
 }
 
+/// True when a different volume is mounted on this folder.
+public func isMountPoint(_ path: String) -> Bool {
+    var here = stat(), above = stat()
+    guard lstat(path, &here) == 0, (here.st_mode & S_IFMT) == S_IFDIR,
+          lstat((path as NSString).deletingLastPathComponent, &above) == 0 else { return false }
+    return here.st_dev != above.st_dev
+}
+
+/// True when `path` or any folder inside it is a mounted volume.
+public func holdsMountPoint(_ path: String) -> Bool {
+    let root = resolved(path)
+    guard let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) else { return true }
+    return volumes.contains { $0.path == root || $0.path.hasPrefix(root + "/") }
+}
+
 /// Counts each hard-linked file once across parallel walks.
 public final class LinkRegistry: @unchecked Sendable {
     private var seen = Set<String>()
@@ -52,6 +67,9 @@ public func allocatedSize(_ path: String, links: LinkRegistry = LinkRegistry()) 
     while let entry = fts_read(stream) {
         switch Int32(entry.pointee.fts_info) {
         case FTS_DP: continue
+        case FTS_D where entry.pointee.fts_level > 0 && entry.pointee.fts_statp?.pointee.st_dev != entry.pointee.fts_parent?.pointee.fts_statp?.pointee.st_dev:
+            // Another volume mounted here: not part of this folder's space.
+            fts_set(stream, entry, FTS_SKIP)
         case FTS_DNR, FTS_ERR, FTS_NS:
             if entry.pointee.fts_errno == EPERM || entry.pointee.fts_errno == EACCES { unreadable = true }
         default:

@@ -41,7 +41,7 @@ import TidepoolCore
         }
     }
     var total: Int64 { chosen.reduce(0) { $0 + $1.bytes } }
-    var skipped: Int { findings.filter { $0.item.kind != .report && ($0.blockedBy != nil || $0.needsAccess) }.count }
+    var skipped: Int { findings.filter { $0.item.kind != .report && ($0.blockedBy != nil || $0.needsAccess || $0.linked) }.count }
 }
 
 struct CleanView: View {
@@ -82,7 +82,7 @@ struct CleanView: View {
             Text("\(formatBytes(model.total)) to reclaim")
                 .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
             Text(model.skipped == 0 ? "Everything found can be cleaned"
-                 : "\(model.skipped) \(model.skipped == 1 ? "item is" : "items are") skipped or partly hidden: an app is open or access is needed")
+                 : "\(model.skipped) \(model.skipped == 1 ? "item is" : "items are") skipped or partly hidden. Review shows why")
                 .foregroundStyle(Theme.mist)
             Button("Review") { model.reviewing = true }.buttonStyle(.tideLarge).padding(.top, 6)
             Button("Scan again") { Task { await model.scan() } }.buttonStyle(.plain).foregroundStyle(Theme.mist)
@@ -236,6 +236,7 @@ struct CleanView: View {
                 Text(finding.item.relativePaths.map { "~/\($0)" }.joined(separator: ", ") + " · " + finding.item.note)
                     .font(.caption).foregroundStyle(Theme.mist)
                 if let blocker = finding.blockedBy { Text("Quit \(blocker) first").font(.caption).foregroundStyle(Theme.sun) }
+                if finding.linked { Text("Linked folder: not cleaned").font(.caption).foregroundStyle(Theme.sun) }
                 if finding.needsAccess { Text("Needs access: allow Full Disk Access for all of it").font(.caption).foregroundStyle(Theme.sun) }
             }
             Spacer()

@@ -106,7 +106,8 @@ public struct DiskTree: Sendable {
                 if Task.isCancelled { throw CancellationError() }
                 let node = Node(name: entryName, path: entryPath, isDirectory: true)
                 node.bytes = own
-                if let info, info.st_dev != device { node.bytes = 0 }
+                // A mounted volume's folder stays listed but empty.
+                if let info, info.st_dev != device { node.bytes = 0; fts_set(stream, entry, FTS_SKIP) }
                 stack.append((node, 0))
             case FTS_DP, FTS_DNR:
                 guard let frame = stack.popLast() else { continue }
