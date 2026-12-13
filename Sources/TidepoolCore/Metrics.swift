@@ -15,6 +15,7 @@ public struct Snapshot: Sendable {
     public var batteryPercent: Int?
     public var netInPerSec: Int64 = 0, netOutPerSec: Int64 = 0
     public var top: [ProcessRow] = []
+    public init() {}
 }
 
 public final class MetricsSampler: @unchecked Sendable {
