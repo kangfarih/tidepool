@@ -31,6 +31,21 @@ enum CommandLineChecks {
             let s = sampler.sample()
             print("cpu \(Int(s.cpuPercent))%  mem \(s.memUsed)/\(s.memTotal)  disk \(s.diskFree)/\(s.diskTotal)  battery \(s.batteryPercent.map(String.init) ?? "-")  net \(s.netInPerSec)/\(s.netOutPerSec)")
             for row in s.top { print("\(row.pid)\t\(row.cpu)%\t\(row.name)") }
+        #if DEBUG
+        case "--replace-check":
+            // Removes for real, so only ever inside a throwaway home folder.
+            guard userHome.path != URL(fileURLWithPath: NSHomeDirectoryForUser(NSUserName()) ?? "/").standardizedFileURL.path,
+                  userHome.lastPathComponent.hasPrefix(".tidepool-check") else { print("refused: use a throwaway HOME"); return true }
+            let found = await Scanner(home: userHome).scan().filter { $0.item.kind == .contents }
+            if let victim = found.flatMap(\.paths).first(where: { $0.lastPathComponent == "replaced" }) {
+                try? FileManager.default.moveItem(at: victim, to: userHome.appendingPathComponent("moved-away"))
+                try? FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
+            }
+            let result = await Remover(home: userHome).remove(found, mode: .permanent)
+            print("removed \(result.removed)")
+            for (url, reason) in result.failures { print("refused \(url.lastPathComponent): \(reason)") }
+            for (title, reason) in result.skipped { print("skipped \(title): \(reason)") }
+        #endif
         case "--rows" where args.count == 2:
             let top = try? await DiskTree().scan(URL(fileURLWithPath: args[1]).standardizedFileURL)
             let count = await MainActor.run { () -> Int in let m = ExploreModel(); m.tree = top; m.expanded = Set(top?.children.map(\.id) ?? []); return m.rows.count }

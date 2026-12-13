@@ -53,7 +53,8 @@ public struct Remover: Sendable {
     public func remove(_ findings: [Finding], mode: RemovalMode) async -> RemovalResult {
         var result = RemovalResult()
         let commands = processCommands()
-        for finding in findings {
+        // The Trash is emptied first, so nothing moved there during this run can be deleted by it.
+        for finding in findings.sorted(by: { $0.item.kind == .trash && $1.item.kind != .trash }) {
             let item = finding.item
             if let blocker = runningBlocker(item.guardRule, commands: commands) {
                 result.skipped.append((item.title, "\(blocker) is running"))
@@ -61,7 +62,8 @@ public struct Remover: Sendable {
             }
             let effective: RemovalMode = item.kind == .trash ? .permanent : item.kind == .installers ? .trash : mode
             for url in finding.paths {
-                if let reason = check(url, for: item) {
+                let unchanged = finding.identities[url] != nil && finding.identities[url] == identity(of: url.path)
+                if let reason = check(url, for: item) ?? (unchanged ? nil : "changed since the scan") {
                     result.failures.append((url, reason))
                     write(effective, 0, "refused: \(reason)", url)
                     continue

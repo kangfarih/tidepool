@@ -7,13 +7,15 @@ public struct Finding: Identifiable, Sendable {
     public let sizes: [URL: Int64]
     public let blockedBy: String?
     public let needsAccess: Bool
+    public let identities: [URL: FileIdentity]
     public var id: String { item.id }
 
     /// The same row limited to the files the user ticked.
     public func only(_ picked: Set<URL>) -> Finding {
         let kept = paths.filter { picked.contains($0) }
         return Finding(item: item, paths: kept, bytes: kept.reduce(0) { $0 + (sizes[$1] ?? 0) },
-                       sizes: sizes, blockedBy: blockedBy, needsAccess: needsAccess)
+                       sizes: sizes, blockedBy: blockedBy, needsAccess: needsAccess,
+                       identities: identities)
     }
 }
 
@@ -104,6 +106,8 @@ public struct Scanner: Sendable {
         if paths.isEmpty && !denied { return nil }
         return Finding(item: item, paths: paths, bytes: bytes, sizes: sizes,
                        blockedBy: item.kind == .report ? nil : runningBlocker(item.guardRule, commands: commands),
-                       needsAccess: denied)
+                       needsAccess: denied,
+                       identities: Dictionary(paths.compactMap { url in identity(of: url.path).map { (url, $0) } },
+                                              uniquingKeysWith: { first, _ in first }))
     }
 }

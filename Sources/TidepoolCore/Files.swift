@@ -18,6 +18,17 @@ public func isRegularFile(_ path: String) -> Bool {
     return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
 }
 
+/// Which file a path pointed at, to notice it being swapped for another of the same name.
+public struct FileIdentity: Hashable, Sendable {
+    let device: Int32
+    let inode: UInt64
+}
+
+public func identity(of path: String) -> FileIdentity? {
+    var info = stat()
+    return lstat(path, &info) == 0 ? FileIdentity(device: info.st_dev, inode: info.st_ino) : nil
+}
+
 /// Counts each hard-linked file once across parallel walks.
 public final class LinkRegistry: @unchecked Sendable {
     private var seen = Set<String>()
