@@ -2,8 +2,16 @@ import SwiftUI
 import TidepoolCore
 
 @main enum Main {
-    static func main() async {
-        if await CommandLineChecks.run(Array(CommandLine.arguments.dropFirst())) { return }
+    // Must not be async: an async main holds the main actor, so no UI task would ever run.
+    static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args.first?.hasPrefix("--") == true {
+            Task.detached {
+                _ = await CommandLineChecks.run(args)
+                exit(0)
+            }
+            dispatchMain()
+        }
         TidepoolApp.main()
     }
 }
