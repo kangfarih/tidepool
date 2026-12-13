@@ -81,6 +81,35 @@ public struct Remover: Sendable {
         return result
     }
 
+    /// Reason an item picked in Explore may not be trashed, or nil if allowed.
+    public func checkUserChoice(_ url: URL) -> String? {
+        if url.path.split(separator: "/").contains("..") { return "not a clean absolute path" }
+        var path = url.standardizedFileURL.path
+        if path.hasPrefix("/System/Volumes/Data/") { path.removeFirst("/System/Volumes/Data".count) }
+        let homePath = home.path
+        guard path.lowercased().hasPrefix(homePath.lowercased() + "/") else { return "only items inside your home folder can be moved" }
+        let parts = path.dropFirst(homePath.count + 1).split(separator: "/").map { $0.lowercased() }
+        if parts == ["library"] { return "Library is protected" }
+        if let first = parts.first, [".ssh", ".gnupg", ".aws", ".trash"].contains(first) { return "\(first) is protected" }
+        if isLink(path) { return "links are not moved" }
+        if parentIsLinked(URL(fileURLWithPath: path)) { return "reached through a linked folder" }
+        return nil
+    }
+
+    /// Moves a user-picked item to the Trash. Returns the reason if it was not moved.
+    public func trashUserChoice(_ url: URL) -> String? {
+        if let reason = checkUserChoice(url) { write(.trash, 0, "refused: \(reason)", url); return reason }
+        let bytes = allocatedSize(url.path).bytes
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            write(.trash, bytes, "removed", url)
+            return nil
+        } catch {
+            write(.trash, bytes, "failed", url)
+            return error.localizedDescription
+        }
+    }
+
     func write(_ mode: RemovalMode, _ bytes: Int64, _ outcome: String, _ url: URL) {
         let line = "\(Date().ISO8601Format())\t\(mode.rawValue)\t\(bytes)\t\(outcome)\t\(url.path)\n"
         try? FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)

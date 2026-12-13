@@ -29,7 +29,7 @@ struct RootView: View {
         } detail: {
             switch screen ?? .clean {
             case .clean: CleanView()
-            case .explore: Text("Not built yet")
+            case .explore: ExploreView()
             case .apps: Text("Not built yet")
             case .status: Text("Not built yet")
             }
