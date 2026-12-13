@@ -53,11 +53,20 @@ public struct Remover: Sendable {
     public func remove(_ findings: [Finding], mode: RemovalMode) async -> RemovalResult {
         var result = RemovalResult()
         let commands = processCommands()
+        let open = openFiles()
         // The Trash is emptied first, so nothing moved there during this run can be deleted by it.
         for finding in findings.sorted(by: { $0.item.kind == .trash && $1.item.kind != .trash }) {
             let item = finding.item
             if let blocker = runningBlocker(item.guardRule, commands: commands) {
                 result.skipped.append((item.title, "\(blocker) is running"))
+                continue
+            }
+            guard let open else {
+                result.skipped.append((item.title, "could not check for open files"))
+                continue
+            }
+            if let user = userOfFiles(finding.paths, open: open) {
+                result.skipped.append((item.title, "\(user) is using these files"))
                 continue
             }
             let effective: RemovalMode = item.kind == .trash ? .permanent : item.kind == .installers ? .trash : mode
@@ -120,7 +129,7 @@ public struct Remover: Sendable {
     /// Moves an app and the picked leftovers to the Trash. Never deletes permanently.
     public func uninstall(_ app: InstalledApp, items: [URL]) async -> RemovalResult {
         var result = RemovalResult()
-        if AppInventory.isRunning(app.bundleID) {
+        if AppInventory.isRunning(app, commands: processCommands()) {
             result.skipped.append((app.name, "it is running"))
             return result
         }
@@ -134,6 +143,11 @@ public struct Remover: Sendable {
                 result.failures.append((url, "not part of this app"))
                 write(.trash, 0, "refused", url)
                 if isApp { return result }
+                continue
+            }
+            if !isApp && url.deletingLastPathComponent().lastPathComponent == "LaunchAgents" && !unloadAgent(url) {
+                result.failures.append((url, "its background helper is still loaded"))
+                write(.trash, 0, "refused: loaded", url)
                 continue
             }
             let bytes = allocatedSize(url.path).bytes

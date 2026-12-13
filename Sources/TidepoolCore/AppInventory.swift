@@ -38,6 +38,11 @@ public struct AppInventory: Sendable {
         NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == bundleID }
     }
 
+    /// Also true when a helper is running from inside the app.
+    public static func isRunning(_ app: InstalledApp, commands: [String]) -> Bool {
+        isRunning(app.bundleID) || commands.contains { $0.hasPrefix(app.url.path + "/") }
+    }
+
     static func removable(_ bundleID: String) -> Bool {
         !bundleID.isEmpty && !bundleID.lowercased().hasPrefix("com.apple.") && bundleID != "local.tidepool"
     }

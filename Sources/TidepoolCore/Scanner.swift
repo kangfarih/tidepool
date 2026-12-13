@@ -58,9 +58,10 @@ public struct Scanner: Sendable {
 
     public func scan() async -> [Finding] {
         let commands = processCommands()
+        let open = openFiles() ?? [:]
         return await withTaskGroup(of: (Int, Finding?).self) { group in
             for (index, item) in Catalog.items.enumerated() {
-                group.addTask { (index, self.find(item, commands: commands)) }
+                group.addTask { (index, self.find(item, commands: commands, open: open)) }
             }
             var results: [(Int, Finding)] = []
             for await (index, finding) in group { if let finding { results.append((index, finding)) } }
@@ -68,7 +69,7 @@ public struct Scanner: Sendable {
         }
     }
 
-    func find(_ item: CatalogItem, commands: [String]) -> Finding? {
+    func find(_ item: CatalogItem, commands: [String], open: [String: String]) -> Finding? {
         let roots = item.relativePaths.map { home.appendingPathComponent($0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         if roots.isEmpty { return nil }
@@ -105,7 +106,7 @@ public struct Scanner: Sendable {
         }
         if paths.isEmpty && !denied { return nil }
         return Finding(item: item, paths: paths, bytes: bytes, sizes: sizes,
-                       blockedBy: item.kind == .report ? nil : runningBlocker(item.guardRule, commands: commands),
+                       blockedBy: item.kind == .report ? nil : runningBlocker(item.guardRule, commands: commands) ?? userOfFiles(paths, open: open),
                        needsAccess: denied,
                        identities: Dictionary(paths.compactMap { url in identity(of: url.path).map { (url, $0) } },
                                               uniquingKeysWith: { first, _ in first }))

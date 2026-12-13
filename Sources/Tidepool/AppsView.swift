@@ -17,6 +17,13 @@ struct Leftover: Identifiable {
     @Published var leftovers: [Leftover] = []
     @Published var ticked: Set<String> = []
     @Published var message: String?
+    @Published var selectedRunning = false
+
+    func refreshRunning() async {
+        guard let app = selected else { selectedRunning = false; return }
+        let running = await Task.detached { AppInventory.isRunning(app, commands: processCommands()) }.value
+        if selected?.id == app.id { selectedRunning = running }
+    }
 
     var selected: InstalledApp? { apps.first { $0.id == selection } }
 
@@ -38,6 +45,9 @@ struct Leftover: Identifiable {
 
     func showLeftovers() async {
         leftovers = []; ticked = []
+        // Assume running until checked, so Uninstall cannot be pressed early.
+        selectedRunning = true
+        await refreshRunning()
         guard let app = selected else { return }
         let found = await Task.detached {
             AppInventory(home: userHome).leftovers(for: app).map { Leftover(url: $0, bytes: allocatedSize($0.path).bytes) }
@@ -95,6 +105,8 @@ struct AppsView: View {
         .padding(.horizontal, 24).padding(.bottom, 16)
         .task { if model.apps.isEmpty { await model.load() } }
         .onChange(of: model.selection) { Task { await model.showLeftovers() } }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in Task { await model.refreshRunning() } }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in Task { await model.refreshRunning() } }
         .alert("Uninstall", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {} message: {
             Text(model.message ?? "")
         }
@@ -127,8 +139,8 @@ struct AppsView: View {
                     .scrollContentBackground(.hidden)
                     .card(Theme.poolHigh)
                 }
-                if app.running { Text("Quit \(app.name) first").foregroundStyle(Theme.sun) }
-                Button("Uninstall…") { confirming = true }.buttonStyle(.tideLarge).disabled(app.running)
+                if model.selectedRunning { Text("Quit \(app.name) first").foregroundStyle(Theme.sun) }
+                Button("Uninstall…") { confirming = true }.buttonStyle(.tideLarge).disabled(model.selectedRunning)
             }
             .padding()
             .confirmationDialog("Move \(app.name) and \(model.ticked.count) related items to Trash?", isPresented: $confirming) {
