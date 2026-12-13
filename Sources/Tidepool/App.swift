@@ -22,29 +22,50 @@ struct TidepoolApp: App {
         NSApplication.shared.setActivationPolicy(.regular)
     }
     var body: some Scene {
-        WindowGroup("Tidepool") { RootView().frame(minWidth: 800, minHeight: 520) }
+        WindowGroup("Tidepool") {
+            RootView()
+                .frame(minWidth: 800, minHeight: 520)
+                .preferredColorScheme(.dark)
+                .tint(Theme.coral)
+                .fontDesign(.rounded)
+        }
+        .windowStyle(.hiddenTitleBar)
     }
 }
 
 struct RootView: View {
-    enum Screen: String, CaseIterable, Identifiable { case clean = "Clean", explore = "Explore", apps = "Apps", status = "Status"; var id: Self { self } }
-    @State private var screen: Screen? = .clean
+    enum Screen: String, CaseIterable, Identifiable {
+        case clean = "Clean", explore = "Explore", apps = "Apps", status = "Status"
+        var id: Self { self }
+        var symbol: String {
+            switch self {
+            case .clean: "water.waves"
+            case .explore: "folder"
+            case .apps: "square.grid.2x2"
+            case .status: "waveform.path.ecg"
+            }
+        }
+    }
+    @State private var screen = Screen.clean
     // Owned here so that results survive switching screens.
     @StateObject private var clean = CleanModel()
     @StateObject private var explore = ExploreModel()
     @StateObject private var apps = AppsModel()
 
     var body: some View {
-        NavigationSplitView {
-            List(Screen.allCases, selection: $screen) { Text($0.rawValue) }
-                .navigationSplitViewColumnWidth(150)
-        } detail: {
-            switch screen ?? .clean {
-            case .clean: CleanView(model: clean)
-            case .explore: ExploreView(model: explore)
-            case .apps: AppsView(model: apps)
-            case .status: StatusView()
+        VStack(spacing: 12) {
+            TabBar(selection: $screen).padding(.top, 8)
+            SwiftUI.Group {
+                switch screen {
+                case .clean: CleanView(model: clean)
+                case .explore: ExploreView(model: explore)
+                case .apps: AppsView(model: apps)
+                case .status: StatusView()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .foregroundStyle(Theme.foam)
+        .background(Theme.deep)
     }
 }

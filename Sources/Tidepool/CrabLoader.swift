@@ -38,7 +38,7 @@ struct CrabLoader: View {
             }
             .frame(width: width, height: height)
             .accessibilityHidden(true)
-            Text(label).monospaced().foregroundStyle(.secondary)
+            Text(label).monospacedDigit().foregroundStyle(Theme.mist)
         }
     }
 
@@ -67,7 +67,7 @@ struct CrabLoader: View {
 
         let frame = lift > 0 ? 1 : Int(time * 8) % 2
         let rows = Self.body + Self.legs[frame]
-        sprite(context, rows, at: CGPoint(x: crabX, y: ground - CGFloat(rows.count) * pixel - lift), color: Color(red: 0.92, green: 0.43, blue: 0.24))
+        sprite(context, rows, at: CGPoint(x: crabX, y: ground - CGFloat(rows.count) * pixel - lift), color: Theme.coral)
     }
 
     private func wrap(_ value: CGFloat, _ length: CGFloat) -> CGFloat {
