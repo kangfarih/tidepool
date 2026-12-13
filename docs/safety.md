@@ -24,14 +24,19 @@ Trash only, and only inside your home folder. Keychains, Mail, Messages, Photos,
 
 Trash only. Apple's apps are not listed. Leftovers are matched by the exact bundle ID, never by app name.
 
+## Checks before removing
+
+- Anything replaced since the scan is skipped.
+- A cache is skipped if its tool is running or one of its files is open, or if open files cannot be checked.
+- An app cannot be uninstalled while it or a helper inside it is running. A login helper is unloaded first.
+- Linked cache folders and mounted drives are left alone.
+
 ## Log
 
 Every removal and refusal is written to `~/Library/Logs/Tidepool/removals.log`.
 
 ## Known limits
 
-- Detecting running tools is not complete. Quit your builds before cleaning.
-- A drive mounted inside a scanned folder may be counted.
-- A folder that is a link is refused, though the message may say it needs access.
-- Uninstall checks only the app's main process, and may move a background helper's file while it is loaded.
+- A file opened in the instant between the check and the removal is not noticed.
+- Only your own processes can be checked for open files.
 - There are no automated tests. Removal has had little real-world use.

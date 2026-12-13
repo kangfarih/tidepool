@@ -25,6 +25,10 @@ These print results without removing anything. Run the built binary with:
 | `--apps` | Apps and their leftovers |
 | `--status` | One system reading |
 
+Debug builds also have `--replace-check`, which really removes files. It only runs when `HOME` is a throwaway folder whose name starts with `.tidepool-check`.
+
+The icon is drawn by `scripts/icon.swift`.
+
 ## Adding a cleanup item
 
 Add a row to `Catalog.swift`. Add only folders that the owning tool rebuilds or downloads again, and name the app or process that must not be running.
