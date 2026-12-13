@@ -33,8 +33,8 @@ public struct Remover: Sendable {
     /// Reason to refuse removing `url` for this catalogue row, or nil if allowed.
     public func check(_ url: URL, for item: CatalogItem) -> String? {
         if item.kind == .report { return "shown for size only" }
-        let path = url.path
-        if !path.hasPrefix("/") || path.split(separator: "/").contains("..") { return "not a clean absolute path" }
+        if !url.path.hasPrefix("/") || url.path.split(separator: "/").contains("..") { return "not a clean absolute path" }
+        let path = url.standardizedFileURL.path
         let allowed = item.relativePaths.contains { relative in
             let root = home.appendingPathComponent(relative).path
             guard path.hasPrefix(root + "/") else { return false }
