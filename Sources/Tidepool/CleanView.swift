@@ -23,10 +23,12 @@ import TidepoolCore
 
     func clean(_ mode: RemovalMode) async {
         cleaning = true
+        Busy.removals += 1
         let remover = Remover(home: userHome)
         let findings = chosen
         result = await Task.detached { await remover.remove(findings, mode: mode) }.value
         cleaning = false
+        Busy.removals -= 1
         await scan()
         reviewing = true
     }

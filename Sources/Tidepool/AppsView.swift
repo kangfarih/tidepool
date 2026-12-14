@@ -59,7 +59,9 @@ struct Leftover: Identifiable {
 
     func uninstall(_ app: InstalledApp) async {
         let items = leftovers.filter { ticked.contains($0.id) }.map(\.url)
+        Busy.removals += 1
         let result = await Task.detached { await Remover(home: userHome).uninstall(app, items: items) }.value
+        Busy.removals -= 1
         var lines = ["Moved \(result.removed) items to the Trash."]
         lines += result.skipped.map { "Skipped \($0.0): \($0.1)" }
         lines += result.failures.map { "\($0.0.lastPathComponent): \($0.1)" }

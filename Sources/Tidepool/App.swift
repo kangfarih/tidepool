@@ -17,6 +17,8 @@ import TidepoolCore
 }
 
 struct TidepoolApp: App {
+    @StateObject private var updates = Updates()
+
     init() {
         // Needed when started as a bare binary rather than from the .app bundle.
         NSApplication.shared.setActivationPolicy(.regular)
@@ -30,6 +32,12 @@ struct TidepoolApp: App {
                 .fontDesign(.rounded)
         }
         .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updates.check() }.disabled(!updates.available)
+            }
+        }
+        Settings { UpdateSettings(updates: updates) }
     }
 }
 
