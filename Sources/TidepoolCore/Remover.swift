@@ -32,6 +32,16 @@ public struct Remover: Sendable {
         return false
     }
 
+    /// True when the folder, or any folder between it and home, is another volume.
+    func onMountedDrive(_ url: URL) -> Bool {
+        var current = url.path
+        while current.count > home.path.count {
+            if isMountPoint(current) { return true }
+            current = (current as NSString).deletingLastPathComponent
+        }
+        return false
+    }
+
     /// Reason to refuse removing `url` for this catalogue row, or nil if allowed.
     public func check(_ url: URL, for item: CatalogItem) -> String? {
         if item.kind == .report { return "shown for size only" }
@@ -50,6 +60,7 @@ public struct Remover: Sendable {
         if !allowed { return "outside the cleanable locations" }
         if parentIsLinked(url) { return "reached through a linked folder" }
         if holdsMountPoint(path) { return "contains a mounted drive" }
+        if onMountedDrive(url.deletingLastPathComponent()) { return "on a mounted drive" }
         return nil
     }
 

@@ -40,7 +40,10 @@ public struct AppInventory: Sendable {
 
     /// Also true when a helper is running from inside the app.
     public static func isRunning(_ app: InstalledApp, commands: [String]) -> Bool {
-        isRunning(app.bundleID) || commands.contains { $0.hasPrefix(app.url.path + "/") }
+        let inside = app.url.path + "/"
+        // The command line also catches an interpreter running a script from the app.
+        return isRunning(app.bundleID) || commands.contains { $0.contains(inside) }
+            || executablePaths().contains { $0.hasPrefix(resolved(app.url.path) + "/") }
     }
 
     static func removable(_ bundleID: String) -> Bool {

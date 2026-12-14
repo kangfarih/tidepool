@@ -20,9 +20,10 @@ enum CommandLineChecks {
             print(Remover(home: userHome).checkUserChoice(URL(fileURLWithPath: args[1])) ?? "allowed")
         case "--apps":
             let inventory = AppInventory(home: userHome)
+            let commands = processCommands()
             for app in await inventory.apps() {
                 let left = inventory.leftovers(for: app)
-                print("\(app.bytes / 1024) KB\t\(app.name)\t\(app.bundleID)\tleftovers=\(left.count)\t\(left.map(\.lastPathComponent).joined(separator: " | "))")
+                print("\(app.bytes / 1024) KB\t\(app.name)\t\(app.bundleID)\tleftovers=\(left.count)\trunning=\(AppInventory.isRunning(app, commands: commands))\t\(left.map(\.lastPathComponent).joined(separator: " | "))")
             }
         case "--status":
             let sampler = MetricsSampler()

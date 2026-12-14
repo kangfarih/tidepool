@@ -236,7 +236,7 @@ struct CleanView: View {
                 Text(finding.item.relativePaths.map { "~/\($0)" }.joined(separator: ", ") + " · " + finding.item.note)
                     .font(.caption).foregroundStyle(Theme.mist)
                 if let blocker = finding.blockedBy { Text("Quit \(blocker) first").font(.caption).foregroundStyle(Theme.sun) }
-                if finding.linked { Text("Linked folder: not cleaned").font(.caption).foregroundStyle(Theme.sun) }
+                if finding.linked { Text("Linked folder or drive: not cleaned").font(.caption).foregroundStyle(Theme.sun) }
                 if finding.needsAccess { Text("Needs access: allow Full Disk Access for all of it").font(.caption).foregroundStyle(Theme.sun) }
             }
             Spacer()

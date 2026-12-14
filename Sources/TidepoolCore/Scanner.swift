@@ -86,8 +86,9 @@ public struct Scanner: Sendable {
                 paths.append(root); bytes += size.bytes; denied = denied || size.unreadable
                 continue
             }
-            // A linked cache folder is left alone: its contents live somewhere else.
-            if isLink(root.path) || Remover(home: home).parentIsLinked(root) { linked = true; continue }
+            // A linked cache folder or a mounted drive is left alone: it is not this Mac's cache.
+            let remover = Remover(home: home)
+            if isLink(root.path) || remover.parentIsLinked(root) || remover.onMountedDrive(root) { linked = true; continue }
             let children: [URL]
             do { children = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) }
             catch { denied = true; continue }
