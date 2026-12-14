@@ -2,7 +2,7 @@ import SwiftUI
 import TidepoolCore
 
 enum ExploreSort: String, CaseIterable { case size = "Size", name = "Name", oldest = "Oldest first" }
-enum ExploreMode: String, CaseIterable { case folders = "Folders", largest = "Largest files" }
+enum ExploreMode: String, CaseIterable { case folders = "Folders", largest = "Largest files", map = "Map" }
 
 /// What one confirmation is about. The button acts on this and nothing else.
 struct TrashQuestion {
@@ -12,8 +12,8 @@ struct TrashQuestion {
 
 @MainActor final class ExploreModel: ObservableObject {
     @Published var sort = ExploreSort.size { didSet { order = [:] } }
-    @Published var query = "" { didSet { if query != oldValue { search() } } }
-    @Published var filter = TypeFilter.all { didSet { if filter != oldValue { search() } } }
+    @Published var query = "" { didSet { if query != oldValue { picked = [:]; search() } } }
+    @Published var filter = TypeFilter.all { didSet { if filter != oldValue { picked = [:]; search() } } }
     @Published var matches: [Node] = []
     @Published var searching = false
     /// When the shown results were saved by an earlier run. Nil for a scan made now.
@@ -63,10 +63,15 @@ struct TrashQuestion {
         ScanStore(home: userHome).forget()
         guard savedDate != nil else { return }
         dropCheck()
-        tree = nil; largest = []; index = []; order = [:]; savedDate = nil
+        tree = nil; focus = nil; largest = []; index = []; order = [:]; savedDate = nil
         search()
     }
-    @Published var mode = ExploreMode.folders
+    @Published var mode = ExploreMode.folders { didSet { picked = [:] } }
+    /// The folder that was opened; nil is the scanned folder itself.
+    @Published var focus: Node? { didSet { picked = [:] } }
+    /// Ticked items by id. Cleared whenever what is listed changes.
+    @Published var picked: [String: Node] = [:]
+    @Published var batch: Batch?
     @Published var largest: [Node] = []
     @Published var root = userHome
     @Published var tree: Node?
@@ -81,7 +86,7 @@ struct TrashQuestion {
         task?.cancel()
         dropCheck()
         order = [:]
-        scanning = true; tree = nil; largest = []; index = []; savedDate = nil; expanded = []
+        scanning = true; tree = nil; focus = nil; largest = []; index = []; savedDate = nil; expanded = []
         search(); scanned = 0; scannedBytes = 0
         let target = root
         task = Task {
@@ -110,11 +115,12 @@ struct TrashQuestion {
         check = nil
         checking = false
         question = nil
+        batch = nil
     }
 
     /// Looks for an app using the item before asking. One question at a time.
     func ask(_ node: Node) {
-        guard !checking, question == nil else { return }
+        guard !checking, question == nil, batch == nil else { return }
         // Saved results can name things that are gone by now.
         guard identity(of: node.path) != nil else {
             drop(node)
@@ -142,7 +148,7 @@ struct TrashQuestion {
                 if expanded.contains(child.id) { add(child, depth + 1) }
             }
         }
-        if let tree { add(tree, 0) }
+        if let top = focus ?? tree { add(top, 0) }
         return out
     }
 
@@ -158,17 +164,72 @@ struct TrashQuestion {
         }
     }
 
-    func trash(_ node: Node) async {
-        let url = node.url, bytes = node.bytes
-        if let reason = await Task.detached(operation: { Remover(home: userHome).trashUserChoice(url, bytes: bytes) }).value {
-            message = reason
-            return
+    func toggle(_ node: Node) {
+        if picked.removeValue(forKey: node.id) == nil { picked[node.id] = node }
+    }
+
+    /// Leaves a search and opens the folder that was found.
+    func show(_ node: Node) {
+        query = ""
+        filter = .all
+        mode = .folders
+        focus = node
+    }
+
+    func collapse(_ node: Node) {
+        expanded.remove(node.id)
+        picked = picked.filter { !$0.value.path.hasPrefix(node.path + "/") }
+    }
+
+    /// The ticked items, without those inside another ticked folder.
+    var chosen: [Node] {
+        let nodes = Array(picked.values)
+        let kept = Set(outermost(nodes.map(\.path)))
+        return nodes.filter { kept.contains($0.path) }.sorted { $0.bytes > $1.bytes }
+    }
+
+    func askPicked() {
+        guard !checking, question == nil, batch == nil, !picked.isEmpty else { return }
+        let gone = chosen.filter { identity(of: $0.path) == nil }
+        gone.forEach(drop)
+        if !gone.isEmpty { message = "\(gone.count) ticked items are no longer there"; return }
+        let nodes = chosen
+        checking = true
+        let urls = nodes.map(\.url)
+        check = Task {
+            let found = await Task.detached {
+                (urls.map { Remover(home: userHome).checkUserChoice($0) }, useWarnings(urls))
+            }.value
+            if Task.isCancelled { return }
+            checking = false
+            batch = Batch(items: nodes.indices.map { BatchItem(node: nodes[$0], refusal: found.0[$0], warning: found.1[$0]) })
         }
-        drop(node)
+    }
+
+    func trash(_ node: Node) async { await trash([node]) }
+
+    func trash(_ nodes: [Node]) async {
+        Busy.removals += 1
+        defer { Busy.removals -= 1 }
+        var failed: [String] = []
+        for node in nodes {
+            let url = node.url, bytes = node.bytes
+            if let reason = await Task.detached(operation: { Remover(home: userHome).trashUserChoice(url, bytes: bytes) }).value {
+                failed.append("\(node.name): \(reason)")
+            } else {
+                drop(node)
+            }
+        }
+        if !failed.isEmpty {
+            message = failed.count == 1 ? failed[0] : "\(failed.count) items were not moved. \(failed[0])"
+        }
     }
 
     /// Takes an item out of every list.
     private func drop(_ node: Node) {
+        func gone(_ path: String) -> Bool { path == node.path || path.hasPrefix(node.path + "/") }
+        if let open = focus, gone(open.path) { focus = node.parent === tree ? nil : node.parent }
+        picked = picked.filter { !gone($0.value.path) }
         var parent = node.parent
         parent?.children.removeAll { $0 === node }
         while let current = parent { current.bytes -= node.bytes; current.modified = Date(); parent = current.parent }
@@ -217,6 +278,7 @@ struct ExploreView: View {
                     Picker("View", selection: $model.mode) {
                         ForEach(ExploreMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(model.filtering)
+                    if !model.filtering && model.mode != .largest { pathBar }
                     Spacer()
                     if model.mode == .folders && !model.filtering {
                         Picker("Sort", selection: $model.sort) {
@@ -232,6 +294,8 @@ struct ExploreView: View {
                         } else {
                             List(model.matches) { fileRow($0).listRowBackground(Color.clear) }
                         }
+                    } else if model.mode == .map, let folder = model.focus ?? model.tree {
+                        MapView(folder: folder, open: { model.focus = $0 }, trash: model.ask)
                     } else if model.mode == .folders {
                         List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth).listRowBackground(Color.clear) }
                     } else {
@@ -241,8 +305,16 @@ struct ExploreView: View {
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .card()
-                Text(model.checking ? "Checking whether it is in use…" : "Total \(formatBytes(tree.bytes))")
-                    .foregroundStyle(Theme.mist).monospacedDigit()
+                HStack {
+                    Text(model.checking ? "Checking whether it is in use…" : "Total \(formatBytes((model.focus ?? tree).bytes))")
+                        .foregroundStyle(Theme.mist).monospacedDigit()
+                    if !model.picked.isEmpty {
+                        Spacer()
+                        Text("\(model.chosen.count) selected · \(formatBytes(model.chosen.reduce(0) { $0 + $1.bytes }))").monospacedDigit()
+                        Button("Clear") { model.picked = [:] }.buttonStyle(.tideQuiet)
+                        Button("Move to Trash…") { model.askPicked() }.buttonStyle(.tide).disabled(model.checking)
+                    }
+                }
             } else {
                 VStack(spacing: 14) {
                     RippleHero(symbol: "folder")
@@ -261,6 +333,9 @@ struct ExploreView: View {
         } message: { question in
             Text("\(question.node.path)\n\(formatBytes(question.node.bytes))" + (label(for: question.node.url, isDirectory: question.node.isDirectory, home: userHome).map { "\n\($0.text)" } ?? "") + (question.warning.map { "\n\n⚠️ \($0)" } ?? ""))
         }
+        .sheet(item: $model.batch) { batch in
+            BatchSheet(batch: batch) { Task { await model.trash(batch.allowed.map(\.node)) } }
+        }
         .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {}
     }
 
@@ -271,9 +346,15 @@ struct ExploreView: View {
             Image(systemName: open ? "chevron.down" : "chevron.right")
                 .font(.caption).foregroundStyle(Theme.mist).frame(width: 12).opacity(node.isDirectory ? 1 : 0)
                 .padding(.leading, CGFloat(depth) * 16)
+            tick(node)
             Image(systemName: node.isDirectory ? "folder.fill" : "doc").foregroundStyle(Theme.coral).frame(width: 18)
             Text(node.name).lineLimit(1).foregroundStyle(node.isSummary ? Theme.mist : Theme.foam)
             labelText(node)
+            if node.isDirectory {
+                Button { model.focus = node } label: { Image(systemName: "arrow.right.circle") }
+                    .buttonStyle(.plain).foregroundStyle(Theme.mist).help("Open this folder")
+                    .accessibilityLabel("Open \(node.name)")
+            }
             if node.unreadable { Text("needs access").font(.caption).foregroundStyle(Theme.sun) }
             Spacer()
             dateText(node)
@@ -286,18 +367,25 @@ struct ExploreView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             guard node.isDirectory else { return }
-            if open { model.expanded.remove(node.id) } else { model.expanded.insert(node.id) }
+            if open { model.collapse(node) } else { model.expanded.insert(node.id) }
         }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { if node.isDirectory { model.focus = node } })
         .contextMenu { if !node.isSummary { actions(node) } }
     }
 
     private func fileRow(_ node: Node) -> some View {
         HStack {
+            tick(node)
             Image(systemName: node.isDirectory ? "folder.fill" : "doc").foregroundStyle(Theme.coral).frame(width: 18)
             VStack(alignment: .leading) {
                 HStack(spacing: 8) {
                     Text(node.name).lineLimit(1).truncationMode(.middle)
                     labelText(node)
+                    if node.isDirectory {
+                        Button { model.show(node) } label: { Image(systemName: "arrow.right.circle") }
+                            .buttonStyle(.plain).foregroundStyle(Theme.mist).help("Open this folder")
+                            .accessibilityLabel("Open \(node.name)")
+                    }
                 }
                 Text(((node.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath)
                     .font(.caption).foregroundStyle(Theme.mist).lineLimit(1).truncationMode(.middle)
@@ -308,6 +396,32 @@ struct ExploreView: View {
         }
         .contentShape(Rectangle())
         .contextMenu { actions(node) }
+    }
+
+    @ViewBuilder private func tick(_ node: Node) -> some View {
+        if node.isSummary {
+            Color.clear.frame(width: 16, height: 16)
+        } else {
+            Toggle("Select \(node.name)", isOn: Binding(get: { model.picked[node.id] != nil }, set: { _ in model.toggle(node) }))
+                .toggleStyle(.checkbox).labelsHidden().frame(width: 16)
+                .disabled(Remover(home: userHome).checkUserChoice(node.url) != nil)
+        }
+    }
+
+    /// The scanned folder and each opened folder below it.
+    @ViewBuilder private var pathBar: some View {
+        if let open = model.focus, let tree = model.tree {
+            let chain = sequence(first: open, next: \.parent).prefix { $0 !== tree }.reversed()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    Button(tree.name) { model.focus = nil }.buttonStyle(.plain)
+                    ForEach(Array(chain)) { node in
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Theme.mist)
+                        Button(node.name) { model.focus = node }.buttonStyle(.plain)
+                    }
+                }.font(.caption)
+            }
+        }
     }
 
     @ViewBuilder private func labelText(_ node: Node) -> some View {

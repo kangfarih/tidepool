@@ -65,3 +65,34 @@ private let home = URL(fileURLWithPath: "/Users/someone")
         #expect(store.load() == nil)
     }
 }
+
+@Suite struct MapAndSelection {
+    @Test(arguments: [[60.0, 30, 10], [1.0], [500, 1, 1, 1, 1], Array(repeating: 7.0, count: 61)])
+    func mapBlocksFillTheSpaceInProportion(_ values: [Double]) {
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 300)
+        let rects = Treemap.layout(values, in: bounds)
+        let total = values.reduce(0, +)
+        #expect(rects.count == values.count)
+        for (value, rect) in zip(values, rects) {
+            #expect(abs(rect.width * rect.height - 240_000 * value / total) < 1)
+            #expect(bounds.insetBy(dx: -0.01, dy: -0.01).contains(rect))
+        }
+        for (i, a) in rects.enumerated() {
+            for b in rects.dropFirst(i + 1) {
+                let shared = a.intersection(b)
+                #expect(shared.isNull || shared.width * shared.height < 1)
+            }
+        }
+    }
+
+    @Test func emptyMapsDoNotCrash() {
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        #expect(Treemap.layout([], in: bounds).isEmpty)
+        #expect(Treemap.layout([0, 0], in: bounds) == [.zero, .zero])
+        #expect(Treemap.layout([5], in: .zero) == [.zero])
+    }
+
+    @Test func aFolderAndSomethingInItCountOnce() {
+        #expect(outermost(["/a/b/c/d", "/a/b", "/a/bc", "/x"]) == ["/a/b", "/a/bc", "/x"])
+    }
+}
