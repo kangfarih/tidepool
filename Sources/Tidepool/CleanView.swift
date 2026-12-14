@@ -12,10 +12,33 @@ import TidepoolCore
     @Published var reviewing = false
     @Published var open: Set<String> = [TidepoolCore.Group.developer.rawValue]
 
+    // Build folders in the folders the user added.
+    @Published var projectFolders = (UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []).map { URL(fileURLWithPath: $0) }
+    @Published var builds: [BuildFolder] = []
+    @Published var pickedBuilds: Set<String> = []
+    @Published var searching = false
+
+    func searchProjects() async {
+        searching = true
+        let roots = projectFolders
+        builds = await Task.detached { await ProjectFinder(home: userHome).find(roots: roots) }.value
+        pickedBuilds = []
+        searching = false
+    }
+
+    func setProjectFolders(_ folders: [URL]) async {
+        projectFolders = folders
+        UserDefaults.standard.set(folders.map(\.path), forKey: "projectFolders")
+        await searchProjects()
+    }
+
+    var chosenBuilds: [BuildFolder] { builds.filter { pickedBuilds.contains($0.id) } }
+
     func scan() async {
         scanning = true
         reviewing = false
         findings = await Scanner(home: userHome).scan()
+        await searchProjects()
         files = []
         selected = Set(findings.filter { $0.item.defaultOn && $0.blockedBy == nil && $0.bytes > 0 }.map(\.id))
         scanning = false
@@ -26,7 +49,13 @@ import TidepoolCore
         Busy.removals += 1
         let remover = Remover(home: userHome)
         let findings = chosen
-        result = await Task.detached { await remover.remove(findings, mode: mode) }.value
+        let folders = chosenBuilds
+        let roots = projectFolders
+        result = await Task.detached {
+            var total = await remover.remove(findings, mode: mode)
+            if !folders.isEmpty { total.add(await remover.remove(folders, roots: roots)) }
+            return total
+        }.value
         cleaning = false
         Busy.removals -= 1
         await scan()
@@ -42,7 +71,7 @@ import TidepoolCore
             return selected.contains(finding.id) ? finding : nil
         }
     }
-    var total: Int64 { chosen.reduce(0) { $0 + $1.bytes } }
+    var total: Int64 { chosen.reduce(0) { $0 + $1.bytes } + chosenBuilds.reduce(0) { $0 + $1.bytes } }
     var skipped: Int { findings.filter { $0.item.kind != .report && ($0.blockedBy != nil || $0.needsAccess || $0.linked) }.count }
 }
 
@@ -108,6 +137,7 @@ struct CleanView: View {
                         let rows = model.findings.filter { $0.item.group == group }
                         if !rows.isEmpty { groupCard(group, rows) }
                     }
+                    ProjectsCard(model: model)
                 }
                 .padding(.horizontal, 24).padding(.bottom, 12)
             }
@@ -115,20 +145,24 @@ struct CleanView: View {
                 Toggle("Delete permanently", isOn: $permanent).toggleStyle(.checkbox)
                 Spacer()
                 Text("\(formatBytes(model.total)) selected").foregroundStyle(Theme.mist).monospacedDigit()
-                Button(actionTitle) { confirming = true }.buttonStyle(.tideLarge).disabled(model.chosen.isEmpty)
+                Button(actionTitle) { confirming = true }.buttonStyle(.tideLarge).disabled(model.chosen.isEmpty && model.chosenBuilds.isEmpty)
             }
             .padding(.horizontal, 24).padding(.vertical, 12)
             .background(Theme.pool)
         }
     }
 
+    /// True when something chosen would be deleted rather than moved to the Trash.
+    var deletes: Bool { permanent && model.chosen.contains { $0.item.kind != .installers } }
+
     /// Says what will really happen to the current selection.
     var actionTitle: String {
         let size = formatBytes(model.total)
         if model.chosen.contains(where: { $0.item.kind == .trash }) { return "Clean \(size)…" }
         // Installers go to the Trash even when permanent deletion is on.
-        if permanent && model.chosen.contains(where: { $0.item.kind != .installers }) {
-            return model.chosen.contains(where: { $0.item.kind == .installers }) ? "Clean \(size)…" : "Delete \(size)…"
+        if deletes {
+            let alsoTrashed = !model.chosenBuilds.isEmpty || model.chosen.contains { $0.item.kind == .installers }
+            return alsoTrashed ? "Clean \(size)…" : "Delete \(size)…"
         }
         return "Move \(size) to Trash…"
     }
@@ -175,12 +209,18 @@ struct CleanView: View {
 
     var confirmation: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(permanent ? "Delete permanently?" : "Move to Trash?").font(.title2)
+            Text(deletes ? "Delete permanently?" : "Move to Trash?").font(.title2)
             ForEach(model.chosen) { Text("\($0.item.title): \(formatBytes($0.bytes))") }
             if !model.files.isEmpty {
                 Text("These files always go to the Trash:")
                 ScrollView {
                     ForEach(model.files.sorted { $0.path < $1.path }, id: \.self) { Text($0.path).font(.caption) }
+                }.frame(maxHeight: 140)
+            }
+            if !model.chosenBuilds.isEmpty {
+                Text("These build folders always go to the Trash:")
+                ScrollView {
+                    ForEach(model.chosenBuilds) { Text("\($0.url.path) · \(formatBytes($0.bytes))").font(.caption) }
                 }.frame(maxHeight: 140)
             }
             Text("Total: \(formatBytes(model.total))").font(.headline)
@@ -190,7 +230,7 @@ struct CleanView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { confirming = false }.keyboardShortcut(.cancelAction)
-                Button(permanent ? "Delete" : "Move to Trash", role: .destructive) {
+                Button(deletes ? "Delete" : "Move to Trash", role: .destructive) {
                     confirming = false
                     Task { await model.clean(permanent ? .permanent : .trash) }
                 }

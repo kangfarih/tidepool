@@ -108,6 +108,53 @@ public struct Remover: Sendable {
         return result
     }
 
+    /// Reason a build folder may not be removed, or nil if allowed. Repeats every rule of the search.
+    public func check(_ folder: BuildFolder, roots: [URL]) -> String? {
+        let url = folder.url
+        let path = url.standardizedFileURL.path
+        if url.path.split(separator: "/").contains("..") { return "not a clean absolute path" }
+        let finder = ProjectFinder(home: home)
+        if !roots.contains(where: { finder.accepts($0) && path.hasPrefix($0.standardizedFileURL.path + "/") }) {
+            return "outside your project folders"
+        }
+        if isLink(path) || parentIsLinked(url) { return "reached through a linked folder" }
+        if holdsMountPoint(path) || onMountedDrive(url.deletingLastPathComponent()) { return "on a mounted drive" }
+        if identity(of: path) != folder.identity { return "changed since the scan" }
+        if marker(for: url) == nil { return "no longer looks like a build folder" }
+        if hasTrackedFiles(url) != false { return "holds files tracked by Git" }
+        return nil
+    }
+
+    /// Moves build folders to the Trash. Never deletes permanently.
+    public func remove(_ folders: [BuildFolder], roots: [URL]) async -> RemovalResult {
+        var result = RemovalResult()
+        let open = openFiles()
+        for folder in folders {
+            let name = "\(folder.project.lastPathComponent)/\(folder.url.lastPathComponent)"
+            guard let open else { result.skipped.append((name, "could not check for open files")); continue }
+            // Anything open in the project, a dev server or a terminal, keeps it.
+            if let user = userOfFiles([folder.project], open: open) {
+                result.skipped.append((name, "\(user) is using this project"))
+                continue
+            }
+            if let reason = check(folder, roots: roots) {
+                result.failures.append((folder.url, reason))
+                write(.trash, 0, "refused: \(reason)", folder.url)
+                continue
+            }
+            let bytes = allocatedSize(folder.url.path).bytes
+            do {
+                try FileManager.default.trashItem(at: folder.url, resultingItemURL: nil)
+                result.removed += 1; result.trashed += 1; result.removedBytes += bytes
+                write(.trash, bytes, "removed", folder.url)
+            } catch {
+                result.failures.append((folder.url, error.localizedDescription))
+                write(.trash, bytes, "failed", folder.url)
+            }
+        }
+        return result
+    }
+
     /// Reason an item picked in Explore may not be trashed, or nil if allowed.
     public func checkUserChoice(_ url: URL) -> String? {
         if url.path.split(separator: "/").contains("..") { return "not a clean absolute path" }
@@ -188,5 +235,15 @@ public struct Remover: Sendable {
         defer { try? handle.close() }
         _ = try? handle.seekToEnd()
         try? handle.write(contentsOf: Data(line.utf8))
+    }
+}
+
+extension RemovalResult {
+    public mutating func add(_ other: RemovalResult) {
+        removedBytes += other.removedBytes
+        removed += other.removed
+        trashed += other.trashed
+        failures += other.failures
+        skipped += other.skipped
     }
 }

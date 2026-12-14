@@ -22,6 +22,7 @@ These print results without removing anything. Run the built binary with:
 | `--check-path <id> <path>` | Whether Clean may remove a path |
 | `--check-trash <path>` | Whether Explore may move a path |
 | `--tree <folder>` | Largest items in a folder |
+| `--projects <folder>` | Build folders that would be offered |
 | `--apps` | Apps and their leftovers |
 | `--status` | One system reading |
 

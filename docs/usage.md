@@ -12,6 +12,10 @@
 - Installers are never ticked for you. Pick them one file at a time.
 - Space moved to the Trash is freed when you empty the Trash.
 
+### Projects
+
+In the review, open **Projects** and add the folder that holds your code. Tick build folders, or use **Select older than 30 days**. Your tools build or download them again the next time you need them.
+
 ## Explore
 
 Scan your home folder, the whole disk or a folder you choose. Click a folder to open it. Right-click for **Reveal in Finder** or **Move to Trash**. Files under 1 MB are grouped as "smaller files".

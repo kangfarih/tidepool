@@ -1,7 +1,7 @@
 import Foundation
 
 /// Runs a system tool. Nil if it could not start, crashed or had to be stopped after 30 seconds.
-private func output(_ tool: String, _ args: [String]) -> (status: Int32, text: String)? {
+func output(_ tool: String, _ args: [String]) -> (status: Int32, text: String)? {
     let process = Process()
     let pipe = Pipe()
     process.executableURL = URL(fileURLWithPath: tool)

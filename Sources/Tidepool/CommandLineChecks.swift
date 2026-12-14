@@ -47,6 +47,27 @@ enum CommandLineChecks {
             for (url, reason) in result.failures { print("refused \(url.lastPathComponent): \(reason)") }
             for (title, reason) in result.skipped { print("skipped \(title): \(reason)") }
         #endif
+        case "--projects" where args.count == 2:
+            // Read only.
+            for f in await ProjectFinder(home: userHome).find(roots: [URL(fileURLWithPath: args[1]).standardizedFileURL]) {
+                print("\(f.bytes / 1024) KB\t\(f.url.path)")
+            }
+        #if DEBUG
+        case "--clean-projects" where args.count == 2:
+            // Removes for real, so only ever inside a throwaway home folder.
+            guard userHome.path != URL(fileURLWithPath: NSHomeDirectoryForUser(NSUserName()) ?? "/").standardizedFileURL.path,
+                  userHome.lastPathComponent.hasPrefix(".tidepool-check") else { print("refused: use a throwaway HOME"); return true }
+            let roots = [URL(fileURLWithPath: args[1]).standardizedFileURL]
+            let found = await ProjectFinder(home: userHome).find(roots: roots)
+            if let tracked = found.first(where: { $0.project.lastPathComponent == "late" }) {
+                try? Data().write(to: tracked.project.appendingPathComponent("package.json.bak"))
+                try? FileManager.default.removeItem(at: tracked.project.appendingPathComponent("package.json"))
+            }
+            let result = await Remover(home: userHome).remove(found, roots: roots)
+            print("removed \(result.removed)")
+            for (url, reason) in result.failures { print("refused \(url.path.suffix(30)): \(reason)") }
+            for (title, reason) in result.skipped { print("skipped \(title): \(reason)") }
+        #endif
         case "--rows" where args.count == 2:
             let top = try? await DiskTree().scan(URL(fileURLWithPath: args[1]).standardizedFileURL)
             let count = await MainActor.run { () -> Int in let m = ExploreModel(); m.tree = top; m.expanded = Set(top?.children.map(\.id) ?? []); return m.rows.count }

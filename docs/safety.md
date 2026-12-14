@@ -18,6 +18,10 @@ Only the folders listed in [`Catalog.swift`](../Sources/TidepoolCore/Catalog.swi
 - Emptying the Trash is permanent.
 - For JetBrains, only index and temporary folders are removed. Local History is kept.
 
+## Projects
+
+Nothing is searched until you add a folder. A build folder is offered only when its project file sits beside it (for example `package.json` for `node_modules`) and Git tracks nothing inside it. Nothing is ticked for you. They always go to the Trash, and a project with any open file or running program is skipped.
+
 ## Explore
 
 Trash only, and only inside your home folder. Keychains, Mail, Messages, Photos, iCloud Drive, Preferences, Containers, `.ssh`, `.gnupg`, `.aws` and the top levels of `Library` are refused.
