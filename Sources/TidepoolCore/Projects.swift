@@ -12,6 +12,10 @@ public struct BuildFolder: Sendable, Identifiable, Hashable {
 private func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 
 private let gradle = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+/// An environment can only be made again when the project records what was in it.
+private let python = ["pyproject.toml", "requirements.txt", "requirements-dev.txt", "Pipfile.lock", "poetry.lock", "uv.lock"]
+/// `build` is also an ordinary name for source folders, so Gradle's or Flutter's output must be seen inside.
+private let buildOutput = ["intermediates", "classes", "tmp", ".last_build_id", "flutter_assets"]
 
 /// Folder name to the files of which one must sit beside it. Names such as dist, out, bin and
 /// vendor are left out on purpose: they often hold things that cannot be built again.
@@ -23,16 +27,15 @@ private let markers: [String: [String]] = [
     ".build": ["Package.swift"],
     "Pods": ["Podfile"],
     ".dart_tool": ["pubspec.yaml"],
-    ".venv": [], "venv": [],
+    ".venv": python, "venv": python,
 ]
 
 /// The file that shows `url` is a build folder, or nil when nothing does.
 func marker(for url: URL) -> String? {
-    guard let names = markers[url.lastPathComponent] else { return nil }
-    if names.isEmpty {
-        let own = url.appendingPathComponent("pyvenv.cfg").path
-        return isRegularFile(own) ? own : nil
-    }
+    let name = url.lastPathComponent
+    guard let names = markers[name] else { return nil }
+    if (name == "venv" || name == ".venv") && !isRegularFile(url.appendingPathComponent("pyvenv.cfg").path) { return nil }
+    if name == "build" && !buildOutput.contains(where: { exists(url.appendingPathComponent($0).path) }) { return nil }
     let project = url.deletingLastPathComponent()
     return names.map { project.appendingPathComponent($0).path }.first(where: isRegularFile)
 }
@@ -46,6 +49,58 @@ private func gitEntry(above folder: URL) -> String? {
         current = (current as NSString).deletingLastPathComponent
     }
     return nil
+}
+
+/// True when a Git checkout sits anywhere inside `folder`: it may hold work that is nowhere else.
+func holdsRepository(_ folder: URL) -> Bool {
+    guard let inside = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return true }
+    // SwiftPM keeps its own downloaded checkouts here.
+    let downloads = folder.lastPathComponent == ".build"
+    for case let url as URL in inside {
+        if url.lastPathComponent == ".git" { return true }
+        if downloads && inside.level == 1 && url.lastPathComponent == "checkouts" { inside.skipDescendants() }
+    }
+    return false
+}
+
+private func modified(_ path: String) -> Date? {
+    (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+}
+
+/// Git's own folder for a `.git` entry, which is a file in worktrees and submodules.
+private func gitFolder(_ entry: String) -> String {
+    guard isRegularFile(entry), let text = try? String(contentsOfFile: entry, encoding: .utf8), text.hasPrefix("gitdir: ") else { return entry }
+    let path = String(text.dropFirst(8)).trimmingCharacters(in: .whitespacesAndNewlines)
+    return path.hasPrefix("/") ? path : ((entry as NSString).deletingLastPathComponent as NSString).appendingPathComponent(path)
+}
+
+/// When the project was last worked on: its own files and Git's index, not only the build folder.
+private func lastWorked(_ project: URL, folder: URL) -> Date {
+    var newest = modified(folder.path) ?? .distantPast
+    if let entry = gitEntry(above: project), let date = modified(gitFolder(entry) + "/index") { newest = max(newest, date) }
+    if let inside = FileManager.default.enumerator(at: project, includingPropertiesForKeys: [.contentModificationDateKey]) {
+        var seen = 0
+        for case let url as URL in inside {
+            if markers[url.lastPathComponent] != nil || url.lastPathComponent == ".git" { inside.skipDescendants(); continue }
+            seen += 1
+            if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate { newest = max(newest, date) }
+            if seen >= 3000 { break }
+        }
+    }
+    return newest
+}
+
+/// The outermost folder a tool for this project may be running from: its repository, or a
+/// workspace above it.
+func workspace(of project: URL, home: URL) -> URL {
+    var top = project
+    var current = project
+    while current.path.count > home.path.count {
+        if [".git", "package.json", "Cargo.toml", "pom.xml", "settings.gradle", "settings.gradle.kts"]
+            .contains(where: { exists(current.appendingPathComponent($0).path) }) { top = current }
+        current = current.deletingLastPathComponent()
+    }
+    return top
 }
 
 /// Whether Git tracks anything inside `folder`. Nil when it cannot be told.
@@ -83,11 +138,10 @@ public struct ProjectFinder: Sendable {
                       !isLink(url.path), !isMountPoint(url.path) else { continue }
                 if let marker = marker(for: url) {
                     // Matched folders are never searched inside, whether or not they are offered.
-                    guard hasTrackedFiles(url) == false, let identity = identity(of: url.path) else { continue }
-                    let files = [marker, gitEntry(above: folder).map { $0 + "/index" }].compactMap { $0 }
-                    let changed = files.compactMap { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }.max()
+                    guard hasTrackedFiles(url) == false, !holdsRepository(url), let identity = identity(of: url.path) else { continue }
+                    let changed = max(lastWorked(folder, folder: url), modified(marker) ?? .distantPast)
                     found[url.path] = BuildFolder(url: url, project: folder, bytes: allocatedSize(url.path).bytes,
-                                                  lastChanged: changed ?? Date(), identity: identity)
+                                                  lastChanged: changed, identity: identity)
                 } else if depth < 6 && !name.hasPrefix(".") && name != "node_modules" {
                     walk(url, depth: depth + 1)
                 }

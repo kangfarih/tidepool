@@ -122,6 +122,7 @@ public struct Remover: Sendable {
         if identity(of: path) != folder.identity { return "changed since the scan" }
         if marker(for: url) == nil { return "no longer looks like a build folder" }
         if hasTrackedFiles(url) != false { return "holds files tracked by Git" }
+        if holdsRepository(url) { return "holds a Git checkout" }
         return nil
     }
 
@@ -132,8 +133,8 @@ public struct Remover: Sendable {
         for folder in folders {
             let name = "\(folder.project.lastPathComponent)/\(folder.url.lastPathComponent)"
             guard let open else { result.skipped.append((name, "could not check for open files")); continue }
-            // Anything open in the project, a dev server or a terminal, keeps it.
-            if let user = userOfFiles([folder.project], open: open) {
+            // Anything open in the project or its workspace, a dev server or a terminal, keeps it.
+            if let user = userOfFiles([workspace(of: folder.project, home: home)], open: open) {
                 result.skipped.append((name, "\(user) is using this project"))
                 continue
             }

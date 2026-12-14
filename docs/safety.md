@@ -20,7 +20,7 @@ Only the folders listed in [`Catalog.swift`](../Sources/TidepoolCore/Catalog.swi
 
 ## Projects
 
-Nothing is searched until you add a folder. A build folder is offered only when its project file sits beside it (for example `package.json` for `node_modules`) and Git tracks nothing inside it. Nothing is ticked for you. They always go to the Trash, and a project with any open file or running program is skipped.
+Nothing is searched until you add a folder. A build folder is offered only when its project file sits beside it (for example `package.json` for `node_modules`) and Git tracks nothing inside it. Nothing is ticked for you. They always go to the Trash, and a project is skipped when a program has a file open, or is working, anywhere in its repository or workspace. A `build` folder needs Gradle or Flutter output inside it, a Python environment needs a requirements or lock file beside it, and a folder with a Git checkout inside is left alone.
 
 ## Explore
 
