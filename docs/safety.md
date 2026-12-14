@@ -7,7 +7,9 @@ Only the folders listed in [`Catalog.swift`](../Sources/TidepoolCore/Catalog.swi
 | Group | Items |
 |---|---|
 | Developer | JetBrains indexes, Gradle, Playwright browsers (off by default), Cargo registry, pnpm, Xcode DerivedData, Homebrew, uv, npm, Yarn, pip, Go build, CocoaPods, SwiftPM, Pub |
-| Apps | VS Code update leftovers, Chrome and Android Studio caches, Opera cache |
+| Developer, adapted from Mole | Corepack, node-gyp, Electron, web build tools, Python tools, Poetry, pyenv, Ruby, Composer, Docker buildx, Kubernetes, Bazel, Terraform, Zig, Prisma, Android build cache, Expo |
+| Apps | VS Code update leftovers, Chrome and Android Studio caches, Opera cache, Postman, Insomnia, TablePlus, GitHub Desktop, MongoDB Compass |
+| Logs, off by default | JetBrains, Google Cloud and Azure command logs |
 | Files | Installers (`dmg`, `pkg`, `xip`, `iso`) in Downloads and Desktop, and the Trash. Both off by default |
 | Size only, never removed | Android SDK, Android emulators, iOS simulators, Maven repository |
 
