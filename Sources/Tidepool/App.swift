@@ -61,6 +61,8 @@ struct RootView: View {
     }
     @Binding var screen: Screen
     let updates: Updates
+    @AppStorage("setupSeen") private var setupSeen = false
+    @State private var showingSetup = false
     // Owned here so that results survive switching screens.
     @StateObject private var clean = CleanModel()
     @StateObject private var explore = ExploreModel()
@@ -77,12 +79,16 @@ struct RootView: View {
                 case .apps: AppsView(model: apps)
                 case .status: StatusView()
                 case .trash: TrashView(model: trash)
-                case .settings: SettingsView(updates: updates)
+                case .settings: SettingsView(updates: updates) { showingSetup = true }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(Theme.foam)
         .background(Theme.deep)
+        .onAppear { if !setupSeen { showingSetup = true } }
+        .sheet(isPresented: $showingSetup, onDismiss: { setupSeen = true }) {
+            SetupView(clean: clean, updates: updates)
+        }
     }
 }

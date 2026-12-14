@@ -56,7 +56,7 @@ struct TrashView: View {
                     Text("macOS does not let Tidepool read the Trash yet. Turn Tidepool on under Full Disk Access, then quit and reopen it.")
                         .multilineTextAlignment(.center).foregroundStyle(Theme.mist).frame(maxWidth: 420)
                     Button("Open Full Disk Access…") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                        NSWorkspace.shared.open(fullDiskAccessSettings)
                     }.buttonStyle(.tideLarge)
                     // The list in Settings often needs the app added by hand.
                     Button("Show Tidepool in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }

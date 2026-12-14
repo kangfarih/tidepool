@@ -48,7 +48,7 @@ struct ProjectsCard: View {
             }
         }
         HStack {
-            Button("Add folder…") { add() }.buttonStyle(.tideQuiet)
+            Button("Add folder…") { model.chooseProjectFolder() }.buttonStyle(.tideQuiet)
             if !model.builds.isEmpty {
                 Button("Select older than 30 days") {
                     let limit = Date().addingTimeInterval(-30 * 86_400)
@@ -80,7 +80,10 @@ struct ProjectsCard: View {
         }
     }
 
-    private func add() {
+}
+
+extension CleanModel {
+    func chooseProjectFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -93,7 +96,7 @@ struct ProjectsCard: View {
             alert.runModal()
             return
         }
-        guard !model.projectFolders.contains(url) else { return }
-        Task { await model.setProjectFolders(model.projectFolders + [url]) }
+        guard !projectFolders.contains(url) else { return }
+        Task { await setProjectFolders(projectFolders + [url]) }
     }
 }

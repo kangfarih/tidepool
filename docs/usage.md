@@ -16,6 +16,10 @@
 
 In the review, open **Projects** and add the folder that holds your code. Tick build folders, or use **Select older than 30 days**. Your tools build or download them again the next time you need them.
 
+## First launch
+
+A one-screen checklist offers Full Disk Access, a code folder and automatic update checks. All are optional. Open it again from **Settings → Setup Checklist**.
+
 ## Trash
 
 Lists what is in your Trash. **Put Back** appears for items Tidepool moved there itself, and never overwrites anything. Right-click for **Reveal in Finder**. **Empty Trash** deletes the listed items for good. Reading the Trash needs Full Disk Access, and Trash on external drives is not shown.

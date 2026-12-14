@@ -22,6 +22,8 @@
 	<true/>
 	<key>SUFeedURL</key>
 	<string>https://github.com/kangfarih/tidepool/releases/latest/download/appcast.xml</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
 	<key>SUPublicEDKey</key>
 	<string>L8Moy9b2EnGLZbqZkq2wBneJvcsw+QDWyQL630KFgfA=</string>
 </dict>

@@ -5,6 +5,7 @@ private let repository = "https://github.com/kangfarih/tidepool"
 
 struct SettingsView: View {
     @ObservedObject var updates: Updates
+    let showSetup: () -> Void
     // The same key as the box in Clean's review.
     @AppStorage("permanentDelete") private var permanent = false
 
@@ -32,6 +33,9 @@ struct SettingsView: View {
                 section("Cleaning") {
                     Toggle("Delete caches permanently", isOn: $permanent)
                     Text("Off moves them to the Trash. Installers always go to the Trash.").font(.caption).foregroundStyle(Theme.mist)
+                }
+                section("Setup") {
+                    Button("Setup Checklist…", action: showSetup).buttonStyle(.tideQuiet)
                 }
                 section("About") {
                     HStack(spacing: 12) {
