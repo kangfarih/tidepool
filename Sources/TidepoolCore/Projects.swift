@@ -65,7 +65,7 @@ func holdsRepository(_ folder: URL) -> Bool {
         let kind = Int32(entry.pointee.fts_info)
         if kind == FTS_DP { continue }
         // A folder that cannot be read might hide one.
-        if kind == FTS_DNR || kind == FTS_ERR { return true }
+        if kind == FTS_DNR || kind == FTS_ERR || kind == FTS_NS || kind == FTS_DC { return true }
         let path = String(cString: entry.pointee.fts_path)
         if path.hasSuffix("/.git") { return true }
         if downloads && entry.pointee.fts_level == 1 && path.hasSuffix("/checkouts") { fts_set(stream, entry, FTS_SKIP) }
@@ -114,14 +114,32 @@ func workspace(of project: URL, home: URL) -> URL {
 }
 
 /// Whether Git tracks anything inside `folder`. Nil when it cannot be told.
+/// Without developer tools, `/usr/bin/git` only opens Apple's install dialog.
+private let gitAvailable = output("/usr/bin/xcode-select", ["-p"])?.status == 0
+
 public func hasTrackedFiles(_ folder: URL) -> Bool? {
     // A folder that is a repository of its own holds somebody's work.
     if exists(folder.appendingPathComponent(".git").path) { return true }
     if gitEntry(above: folder) == nil { return false }
+    guard gitAvailable else { return nil }
     // fsmonitor is off so that a repository's settings cannot make this run a program.
     guard let result = output("/usr/bin/git", ["-c", "core.fsmonitor=false", "-C", folder.path, "ls-files", "--", "."]),
           result.status == 0 else { return nil }
     return !result.text.isEmpty
+}
+
+private final class Collected: @unchecked Sendable {
+    private let lock = NSLock()
+    private var folders: [BuildFolder] = []
+    func add(_ folder: BuildFolder) { lock.withLock { folders.append(folder) } }
+    var all: [BuildFolder] { lock.withLock { folders } }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
 }
 
 public struct ProjectFinder: Sendable {
@@ -142,6 +160,7 @@ public struct ProjectFinder: Sendable {
         func walk(_ folder: URL, depth: Int) {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             for name in names {
+                if Task.isCancelled { return }
                 let url = folder.appendingPathComponent(name, isDirectory: true)
                 var isFolder: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue,
@@ -166,19 +185,21 @@ public struct ProjectFinder: Sendable {
             return BuildFolder(url: url, project: project, bytes: allocatedSize(url.path).bytes,
                                lastChanged: changed, identity: identity)
         }
-        return await withTaskGroup(of: BuildFolder?.self) { group in
-            var pending = Array(candidates.values).makeIterator()
-            func addNext() {
-                guard let next = pending.next() else { return }
-                group.addTask { inspect(next.url, next.project, next.marker) }
-            }
-            for _ in 0..<8 { addNext() }
-            var found: [BuildFolder] = []
-            while let folder = await group.next() {
-                if let folder { found.append(folder) }
-                addNext()
-            }
-            return found.sorted { $0.bytes > $1.bytes }
+        // A queue of its own: this work blocks, and must not fill Swift's shared threads.
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = max(2, ProcessInfo.processInfo.activeProcessorCount - 2)
+        queue.qualityOfService = .userInitiated
+        let found = Collected()
+        let stopped = Flag()
+        for next in candidates.values {
+            queue.addOperation { if !stopped.isSet, let folder = inspect(next.url, next.project, next.marker) { found.add(folder) } }
         }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { done in queue.addBarrierBlock { done.resume() } }
+        } onCancel: {
+            // Folders not started yet are passed over.
+            stopped.set()
+        }
+        return found.all.sorted { $0.bytes > $1.bytes }
     }
 }

@@ -16,7 +16,9 @@ import TidepoolCore
     }
 
     func putBack(_ item: TrashItem) async {
+        Busy.removals += 1
         let reason = await Task.detached { Remover(home: userHome).putBack(item) }.value
+        Busy.removals -= 1
         message = reason.map { "\(item.url.lastPathComponent): \($0)" }
             ?? "Put back \(item.url.lastPathComponent)"
         await load()
@@ -45,7 +47,7 @@ struct TrashView: View {
                 Text("Trash").font(.system(size: 22, weight: .semibold, design: .rounded))
                 if !model.items.isEmpty { Text(formatBytes(total)).foregroundStyle(Theme.mist).monospacedDigit() }
                 Spacer()
-                Button("Refresh") { Task { await model.load() } }.buttonStyle(.tideQuiet)
+                Button("Refresh") { Task { await model.load() } }.buttonStyle(.tideQuiet).disabled(model.busy)
                 Button("Empty Trash…") { confirming = true }.buttonStyle(.tideQuiet).disabled(model.items.isEmpty || model.busy)
             }
             if let message = model.message { Text(message).font(.caption).foregroundStyle(Theme.sun) }

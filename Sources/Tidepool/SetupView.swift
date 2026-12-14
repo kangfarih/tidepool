@@ -11,7 +11,8 @@ struct SetupView: View {
     /// The Trash is one of the places macOS hides without Full Disk Access.
     private static func canReadTrash() -> Bool {
         let trash = userHome.appendingPathComponent(".Trash").path
-        return (try? FileManager.default.contentsOfDirectory(atPath: trash)) != nil
+        return !FileManager.default.fileExists(atPath: trash)
+            || (try? FileManager.default.contentsOfDirectory(atPath: trash)) != nil
     }
 
     var body: some View {

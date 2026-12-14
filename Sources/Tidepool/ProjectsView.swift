@@ -89,10 +89,10 @@ extension CleanModel {
         panel.canChooseFiles = false
         panel.message = "Choose a folder that holds your projects"
         guard panel.runModal() == .OK, let url = panel.url?.standardizedFileURL else { return }
-        guard ProjectFinder(home: userHome).accepts(url) else {
+        guard ProjectFinder(home: userHome).accepts(url), url.resolvingSymlinksInPath().path == url.path else {
             let alert = NSAlert()
             alert.messageText = "That folder cannot be added"
-            alert.informativeText = "Choose a folder inside your home folder, not the home folder itself, Library or a hidden folder."
+            alert.informativeText = "Choose a folder inside your home folder, not the home folder itself, Library, a hidden folder or a link."
             alert.runModal()
             return
         }

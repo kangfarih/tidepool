@@ -19,6 +19,7 @@ import TidepoolCore
     @Published var searching = false
 
     private var search = 0
+    private var finding: Task<[BuildFolder], Never>?
 
     /// Runs beside the cache scan, so a large code folder does not hold up the results.
     func searchProjects() async {
@@ -28,7 +29,10 @@ import TidepoolCore
         builds = []
         pickedBuilds = []
         let roots = projectFolders
-        let found = await Task.detached { await ProjectFinder(home: userHome).find(roots: roots) }.value
+        finding?.cancel()
+        let task = Task.detached { await ProjectFinder(home: userHome).find(roots: roots) }
+        finding = task
+        let found = await task.value
         // A newer search has taken over.
         guard this == search else { return }
         builds = found
@@ -263,7 +267,7 @@ struct CleanView: View {
             if let result = model.result {
                 Text("Removed \(result.removed) items, up to \(formatBytes(result.removedBytes))").font(.title3)
                 if result.trashed > 0 { Text("Space is freed once you empty the Trash.").foregroundStyle(.secondary) }
-                ForEach(result.skipped, id: \.0) { Text("Skipped \($0.0): \($0.1)") }
+                ForEach(Array(result.skipped.enumerated()), id: \.offset) { Text("Skipped \($0.element.0): \($0.element.1)") }
                 if !result.failures.isEmpty {
                     Text("\(result.failures.count) items could not be removed:")
                     ScrollView {

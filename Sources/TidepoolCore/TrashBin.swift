@@ -12,6 +12,7 @@ public struct TrashItem: Sendable, Identifiable, Hashable {
     public let bytes: Int64
     /// Where it was, when Tidepool is the one that moved it.
     public let original: URL?
+    let identity: FileIdentity
     public var id: String { url.path }
 }
 
@@ -28,6 +29,10 @@ extension Remover {
     private func change(_ edit: (inout [TrashRecord]) -> Void) {
         recordLock.lock(); defer { recordLock.unlock() }
         var all = records()
+        if all.isEmpty && FileManager.default.fileExists(atPath: recordFile.path)
+            && (try? JSONDecoder().decode([TrashRecord].self, from: Data(contentsOf: recordFile))) == nil {
+            try? FileManager.default.moveItem(at: recordFile, to: recordFile.appendingPathExtension("damaged"))
+        }
         edit(&all)
         try? FileManager.default.createDirectory(at: recordFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(Array(all.suffix(5000))).write(to: recordFile, options: .atomic)
@@ -55,9 +60,11 @@ extension Remover {
         do { urls = try FileManager.default.contentsOfDirectory(at: trashFolder, includingPropertiesForKeys: nil) }
         catch { return FileManager.default.fileExists(atPath: trashFolder.path) ? nil : [] }
         let all = records()
-        return urls.filter { $0.lastPathComponent != ".DS_Store" }.map { url in
-            TrashItem(url: url, bytes: allocatedSize(url.path).bytes,
-                      original: record(for: url, in: all).map { URL(fileURLWithPath: $0.original) })
+        return urls.filter { $0.lastPathComponent != ".DS_Store" }.compactMap { url -> TrashItem? in
+            guard let found = identity(of: url.path) else { return nil }
+            return TrashItem(url: url, bytes: allocatedSize(url.path).bytes,
+                             original: record(for: url, in: all).map { URL(fileURLWithPath: $0.original) },
+                             identity: found)
         }.sorted { $0.bytes > $1.bytes }
     }
 
@@ -84,6 +91,7 @@ extension Remover {
             let url = item.url
             var reason: String?
             if url.deletingLastPathComponent().path != trashFolder.path || isLink(trashFolder.path) { reason = "not in the Trash" }
+            else if identity(of: url.path) != item.identity { reason = "changed since the list was made" }
             else if holdsMountPoint(url.path) { reason = "contains a mounted drive" }
             if reason == nil {
                 do { try FileManager.default.removeItem(at: url) }
@@ -93,6 +101,7 @@ extension Remover {
                 result.failures.append((url, reason))
                 write(.permanent, 0, "failed", url)
             } else {
+                change { $0.removeAll { $0.device == item.identity.device && $0.inode == item.identity.inode } }
                 result.removed += 1
                 result.removedBytes += item.bytes
                 write(.permanent, item.bytes, "removed", url)
@@ -110,13 +119,18 @@ extension Remover {
         try? Data("x".utf8).write(to: file)
         do { try moveToTrash(file) } catch { print("move failed: \(error.localizedDescription)"); return }
         guard let landed = records().last?.trashed else { print("no record"); return }
-        let item = TrashItem(url: URL(fileURLWithPath: landed), bytes: 1, original: file)
+        let item = TrashItem(url: URL(fileURLWithPath: landed), bytes: 1, original: file, identity: identity(of: landed)!)
         try? Data("y".utf8).write(to: file)
         print("over an existing file: \(putBack(item) ?? "moved")")
         try? FileManager.default.removeItem(at: file)
         print("put back: \(putBack(item) ?? "ok"), restored: \(FileManager.default.fileExists(atPath: file.path))")
         let listed = trashContents() ?? []
         try? Data("z".utf8).write(to: trashFolder.appendingPathComponent("added-later"))
+        // A listed name that now belongs to a different file must survive.
+        if let reused = listed.first?.url {
+            try? FileManager.default.moveItem(at: reused, to: home.appendingPathComponent("moved-away"))
+            try? Data("new".utf8).write(to: reused)
+        }
         print("emptied \(emptyTrash(listed).removed) of \(listed.count) listed, left: \(trashContents()?.map { $0.url.lastPathComponent } ?? [])")
     }
 }
