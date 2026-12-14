@@ -18,11 +18,20 @@ import TidepoolCore
     @Published var pickedBuilds: Set<String> = []
     @Published var searching = false
 
+    private var search = 0
+
+    /// Runs beside the cache scan, so a large code folder does not hold up the results.
     func searchProjects() async {
+        search += 1
+        let this = search
         searching = true
-        let roots = projectFolders
-        builds = await Task.detached { await ProjectFinder(home: userHome).find(roots: roots) }.value
+        builds = []
         pickedBuilds = []
+        let roots = projectFolders
+        let found = await Task.detached { await ProjectFinder(home: userHome).find(roots: roots) }.value
+        // A newer search has taken over.
+        guard this == search else { return }
+        builds = found
         searching = false
     }
 
@@ -38,7 +47,7 @@ import TidepoolCore
         scanning = true
         reviewing = false
         findings = await Scanner(home: userHome).scan()
-        await searchProjects()
+        Task { await searchProjects() }
         files = []
         selected = Set(findings.filter { $0.item.defaultOn && $0.blockedBy == nil && $0.bytes > 0 }.map(\.id))
         scanning = false
@@ -214,14 +223,25 @@ struct CleanView: View {
             if !model.files.isEmpty {
                 Text("These files always go to the Trash:")
                 ScrollView {
-                    ForEach(model.files.sorted { $0.path < $1.path }, id: \.self) { Text($0.path).font(.caption) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(model.files.sorted { $0.path < $1.path }, id: \.self) { Text($0.path).font(.caption) }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 140)
             }
             if !model.chosenBuilds.isEmpty {
                 Text("These build folders always go to the Trash:")
                 ScrollView {
-                    ForEach(model.chosenBuilds) { Text("\($0.url.path) · \(formatBytes($0.bytes))").font(.caption) }
-                }.frame(maxHeight: 140)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(model.chosenBuilds) { folder in
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(folder.url.path.replacingOccurrences(of: userHome.path, with: "~"))
+                                    .lineLimit(1).truncationMode(.middle).help(folder.url.path)
+                                Spacer()
+                                Text(formatBytes(folder.bytes)).monospacedDigit()
+                            }.font(.caption)
+                        }
+                    }
+                }.frame(maxHeight: 180)
             }
             Text("Total: \(formatBytes(model.total))").font(.headline)
             if model.selected.contains("trash") {

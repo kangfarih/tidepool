@@ -53,12 +53,22 @@ private func gitEntry(above folder: URL) -> String? {
 
 /// True when a Git checkout sits anywhere inside `folder`: it may hold work that is nowhere else.
 func holdsRepository(_ folder: URL) -> Bool {
-    guard let inside = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return true }
+    // fts rather than FileManager: these trees hold hundreds of thousands of files.
+    let cPath = strdup(folder.path)
+    defer { free(cPath) }
+    var argv: [UnsafeMutablePointer<CChar>?] = [cPath, nil]
+    guard let stream = fts_open(&argv, FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR | FTS_NOSTAT, nil) else { return true }
+    defer { fts_close(stream) }
     // SwiftPM keeps its own downloaded checkouts here.
     let downloads = folder.lastPathComponent == ".build"
-    for case let url as URL in inside {
-        if url.lastPathComponent == ".git" { return true }
-        if downloads && inside.level == 1 && url.lastPathComponent == "checkouts" { inside.skipDescendants() }
+    while let entry = fts_read(stream) {
+        let kind = Int32(entry.pointee.fts_info)
+        if kind == FTS_DP { continue }
+        // A folder that cannot be read might hide one.
+        if kind == FTS_DNR || kind == FTS_ERR { return true }
+        let path = String(cString: entry.pointee.fts_path)
+        if path.hasSuffix("/.git") { return true }
+        if downloads && entry.pointee.fts_level == 1 && path.hasSuffix("/checkouts") { fts_set(stream, entry, FTS_SKIP) }
     }
     return false
 }
@@ -127,8 +137,8 @@ public struct ProjectFinder: Sendable {
     }
 
     public func find(roots: [URL]) async -> [BuildFolder] {
-        var found: [String: BuildFolder] = [:]
         let remover = Remover(home: home)
+        var candidates: [String: (url: URL, project: URL, marker: String)] = [:]
         func walk(_ folder: URL, depth: Int) {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             for name in names {
@@ -136,12 +146,9 @@ public struct ProjectFinder: Sendable {
                 var isFolder: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue,
                       !isLink(url.path), !isMountPoint(url.path) else { continue }
+                // Matched folders are never searched inside, whether or not they are offered.
                 if let marker = marker(for: url) {
-                    // Matched folders are never searched inside, whether or not they are offered.
-                    guard hasTrackedFiles(url) == false, !holdsRepository(url), let identity = identity(of: url.path) else { continue }
-                    let changed = max(lastWorked(folder, folder: url), modified(marker) ?? .distantPast)
-                    found[url.path] = BuildFolder(url: url, project: folder, bytes: allocatedSize(url.path).bytes,
-                                                  lastChanged: changed, identity: identity)
+                    candidates[url.path] = (url, folder, marker)
                 } else if depth < 6 && !name.hasPrefix(".") && name != "node_modules" {
                     walk(url, depth: depth + 1)
                 }
@@ -151,6 +158,27 @@ public struct ProjectFinder: Sendable {
             && !remover.parentIsLinked(root) && !remover.onMountedDrive(root) {
             walk(root.standardizedFileURL, depth: 1)
         }
-        return found.values.sorted { $0.bytes > $1.bytes }
+
+        // Checking and measuring is the slow part, so several folders are done at once.
+        @Sendable func inspect(_ url: URL, _ project: URL, _ marker: String) -> BuildFolder? {
+            guard hasTrackedFiles(url) == false, !holdsRepository(url), let identity = identity(of: url.path) else { return nil }
+            let changed = max(lastWorked(project, folder: url), modified(marker) ?? .distantPast)
+            return BuildFolder(url: url, project: project, bytes: allocatedSize(url.path).bytes,
+                               lastChanged: changed, identity: identity)
+        }
+        return await withTaskGroup(of: BuildFolder?.self) { group in
+            var pending = Array(candidates.values).makeIterator()
+            func addNext() {
+                guard let next = pending.next() else { return }
+                group.addTask { inspect(next.url, next.project, next.marker) }
+            }
+            for _ in 0..<8 { addNext() }
+            var found: [BuildFolder] = []
+            while let folder = await group.next() {
+                if let folder { found.append(folder) }
+                addNext()
+            }
+            return found.sorted { $0.bytes > $1.bytes }
+        }
     }
 }
