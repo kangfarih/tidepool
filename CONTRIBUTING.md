@@ -14,4 +14,4 @@ Open an issue with your macOS version, what you did and what happened. For a cra
 
 ## Changes that remove files
 
-Tidepool only deletes from a fixed list. For a new cleanup item, say which tool owns the folder and link to its documentation showing that it is rebuilt or downloaded again. Do not copy code or rules from projects with incompatible licenses.
+Tidepool only deletes from a fixed list. For a new cleanup item, say which tool owns the folder and link to its documentation showing that it is rebuilt or downloaded again. Do not copy code or rules from projects whose licenses are not compatible with GPL-3.0, and credit where an adapted rule came from. Contributions are licensed under GPL-3.0.

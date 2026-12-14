@@ -45,7 +45,7 @@ struct SettingsView: View {
                     }
                     Link("Source code on GitHub", destination: URL(string: repository)!)
                     Link("What Tidepool removes", destination: URL(string: repository + "/blob/main/docs/safety.md")!)
-                    Link("MIT license", destination: URL(string: repository + "/blob/main/LICENSE")!)
+                    Link("GPL-3.0 license", destination: URL(string: repository + "/blob/main/LICENSE")!)
                     Link("Updates use Sparkle", destination: URL(string: "https://github.com/sparkle-project/Sparkle/blob/2.x/LICENSE")!)
                     // There is no log until something has been removed or refused.
                     Button("Show Removal Log") { NSWorkspace.shared.activateFileViewerSelecting([log]) }

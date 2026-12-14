@@ -50,4 +50,4 @@ Tidepool is open source. Issues and pull requests are welcome; see [CONTRIBUTING
 
 ## License
 
-[MIT](LICENSE)
+[GPL-3.0](LICENSE). Some cleanup locations and safety rules are adapted from [Mole](https://github.com/tw93/mole) by tw93 and contributors, also GPL-3.0. Tidepool is a separate project, not affiliated with or endorsed by Mole. Versions up to 0.2.x were released under the MIT license.
