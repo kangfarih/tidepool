@@ -8,6 +8,7 @@ let package = Package(
     targets: [
         .target(name: "TidepoolCore"),
         .executableTarget(name: "Tidepool", dependencies: ["TidepoolCore", .product(name: "Sparkle", package: "Sparkle")]),
+        .testTarget(name: "TidepoolCoreTests", dependencies: ["TidepoolCore"]),
     ],
     swiftLanguageModes: [.v5]
 )

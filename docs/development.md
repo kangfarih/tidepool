@@ -49,3 +49,11 @@ For each release:
 1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `Info.plist`, then commit.
 2. Run `scripts/release.sh <version>`.
 3. Create the GitHub release `v<version>` and attach the `.dmg`, `.zip` and `appcast.xml` from `dist/`.
+
+## Safety tests
+
+```bash
+swift test
+```
+
+They cover what may and may not be removed, inside throwaway folders named `~/.tidepool-check-*`. No test moves anything to your real Trash.
