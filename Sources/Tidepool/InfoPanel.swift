@@ -42,6 +42,7 @@ struct InfoPanel: View {
             fact("Created", date(info.created))
             fact("Last changed", date(info.changed))
             fact("In use now", info.inUse ?? "None of your apps has it open")
+            if node.isDirectory && info.files == nil { fact("Contains", "Counting…") }
             if let files = info.files, let folders = info.folders {
                 fact("Contains", "\(info.countStopped ? "More than " : "")\(files) files, \(folders) folders")
                 let largest = node.children.filter { !$0.isSummary }.sorted { $0.bytes > $1.bytes }.prefix(3)

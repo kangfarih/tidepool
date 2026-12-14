@@ -98,7 +98,7 @@ struct MapView: View {
         let bytes = node?.bytes ?? rest
         let found = node.flatMap { $0.isSummary ? nil : label(for: $0.url, isDirectory: $0.isDirectory, home: userHome) }
         let shape = RoundedRectangle(cornerRadius: 4)
-        Button { if let node, node.isDirectory { open(node) } } label: {
+        Button { if let node, node.isDirectory { open(node) } else if let node, !node.isSummary { info(node) } } label: {
             shape.fill(node?.isDirectory == true ? Theme.poolHigh : Theme.poolHigh.opacity(0.45))
                 .overlay { shape.strokeBorder(Theme.sun.opacity(found != nil && found?.kind != .rebuilds ? 0.8 : 0)) }
                 .overlay(alignment: .topLeading) {

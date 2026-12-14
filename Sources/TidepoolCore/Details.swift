@@ -33,7 +33,7 @@ public struct FileDetails: Sendable {
     public var lastOpened: Date?
 }
 
-public func fileDetails(_ url: URL, isDirectory: Bool, home: URL, countLimit: Int = 200_000) -> FileDetails {
+public func fileDetails(_ url: URL, isDirectory: Bool, home: URL, contents: Bool = true, countLimit: Int = 200_000) -> FileDetails {
     var out = FileDetails()
     let item = MDItemCreate(nil, url.path as CFString)
     func recorded(_ name: CFString) -> Any? { item.flatMap { MDItemCopyAttribute($0, name) } }
@@ -72,7 +72,8 @@ public func fileDetails(_ url: URL, isDirectory: Bool, home: URL, countLimit: In
     }
     if url.pathExtension.lowercased() == "gguf" { (out.modelName, out.modelMaker) = ggufInfo(url) }
 
-    if isDirectory {
+    // Counting a big folder takes long, so it can be asked for separately.
+    if isDirectory && contents {
         var files = 0, folders = 0
         let walk = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey])
         while let next = walk?.nextObject() as? URL {

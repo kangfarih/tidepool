@@ -114,8 +114,15 @@ struct TrashQuestion {
         details = nil
         detailBytes = nil
         reader = Task {
+            // What is quick shows first; measuring and counting a folder follow.
+            let first = await Task.detached {
+                fileDetails(node.url, isDirectory: node.isDirectory, home: userHome, contents: false)
+            }.value
+            if Task.isCancelled { return }
+            detailBytes = node.bytes
+            details = first
             let work = Task.detached {
-                (fileDetails(node.url, isDirectory: node.isDirectory, home: userHome), currentState(node))
+                (node.isDirectory ? fileDetails(node.url, isDirectory: true, home: userHome) : first, currentState(node))
             }
             let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             if Task.isCancelled { return }
@@ -385,14 +392,14 @@ struct ExploreView: View {
                             Text(model.searching ? "Searching…" : "Nothing found. Files under 1 MB are not searched.")
                                 .foregroundStyle(Theme.mist).frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
-                            List(model.matches) { fileRow($0).listRowBackground(Color.clear) }
+                            List(model.matches) { fileRow($0) }
                         }
                     } else if model.mode == .map, let folder = model.focus ?? model.tree {
                         MapView(folder: folder, open: { model.focus = $0 }, trash: model.ask, info: model.showInfo)
                     } else if model.mode == .folders {
-                        List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth).listRowBackground(Color.clear) }
+                        List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth) }
                     } else {
-                        List(model.largest) { fileRow($0).listRowBackground(Color.clear) }
+                        List(model.largest) { fileRow($0) }
                     }
                 }
                     .scrollContentBackground(.hidden)
@@ -439,9 +446,13 @@ struct ExploreView: View {
         let share = Double(node.bytes) / Double(max(node.parent?.bytes ?? 1, 1))
         let open = model.expanded.contains(node.id)
         return HStack {
-            Image(systemName: open ? "chevron.down" : "chevron.right")
-                .font(.caption).foregroundStyle(Theme.mist).frame(width: 12).opacity(node.isDirectory ? 1 : 0)
-                .padding(.leading, CGFloat(depth) * 16)
+            Button { if open { model.collapse(node) } else { model.expanded.insert(node.id) } } label: {
+                Image(systemName: open ? "chevron.down" : "chevron.right").frame(width: 12, height: 18).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).font(.caption).foregroundStyle(Theme.mist)
+            .opacity(node.isDirectory ? 1 : 0).disabled(!node.isDirectory)
+            .accessibilityLabel(open ? "Collapse \(node.name)" : "Expand \(node.name)")
+            .padding(.leading, CGFloat(depth) * 16)
             tick(node)
             Image(systemName: node.isDirectory ? "folder.fill" : "doc").foregroundStyle(Theme.coral).frame(width: 18)
             Text(node.name).lineLimit(1).foregroundStyle(node.isSummary ? Theme.mist : Theme.foam)
@@ -453,7 +464,6 @@ struct ExploreView: View {
             }
             if node.unreadable { Text("needs access").font(.caption).foregroundStyle(Theme.sun) }
             Spacer()
-            infoButton(node)
             if model.info == nil { dateText(node) }
             Text(node.unreadable && node.children.isEmpty ? "—" : formatBytes(node.bytes)).monospacedDigit()
             // Drawn by hand: the system bar turns grey inside a list.
@@ -464,10 +474,8 @@ struct ExploreView: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture {
-            guard node.isDirectory else { return }
-            if open { model.collapse(node) } else { model.expanded.insert(node.id) }
-        }
+        .onTapGesture { model.showInfo(node) }
+        .listRowBackground(selection(node))
         .simultaneousGesture(TapGesture(count: 2).onEnded { if node.isDirectory { model.focus = node } })
         .contextMenu { if !node.isSummary { actions(node) } }
     }
@@ -490,20 +498,18 @@ struct ExploreView: View {
                     .font(.caption).foregroundStyle(Theme.mist).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            infoButton(node)
             if model.info == nil { dateText(node) }
             Text(formatBytes(node.bytes)).monospacedDigit().frame(width: 80, alignment: .trailing)
         }
         .contentShape(Rectangle())
+        .onTapGesture { model.showInfo(node) }
+        .listRowBackground(selection(node))
         .contextMenu { actions(node) }
     }
 
-    @ViewBuilder private func infoButton(_ node: Node) -> some View {
-        if !node.isSummary {
-            Button { model.showInfo(node) } label: { Image(systemName: model.info === node ? "info.circle.fill" : "info.circle") }
-                .buttonStyle(.plain).foregroundStyle(model.info === node ? Theme.coral : Theme.mist).help("Get Info")
-                .accessibilityLabel("Get info on \(node.name)")
-        }
+    /// Marks the row whose details are showing.
+    private func selection(_ node: Node) -> some View {
+        RoundedRectangle(cornerRadius: 6).fill(model.info === node ? Theme.poolHigh : Color.clear)
     }
 
     @ViewBuilder private func tick(_ node: Node) -> some View {
