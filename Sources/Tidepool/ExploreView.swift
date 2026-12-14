@@ -1,7 +1,13 @@
 import SwiftUI
 import TidepoolCore
 
+enum ExploreSort: String, CaseIterable { case size = "Size", name = "Name", oldest = "Oldest first" }
+enum ExploreMode: String, CaseIterable { case folders = "Folders", largest = "Largest files" }
+
 @MainActor final class ExploreModel: ObservableObject {
+    @Published var sort = ExploreSort.size
+    @Published var mode = ExploreMode.folders
+    @Published var largest: [Node] = []
     @Published var root = userHome
     @Published var tree: Node?
     @Published var expanded: Set<String> = []
@@ -13,7 +19,7 @@ import TidepoolCore
 
     func scan() {
         task?.cancel()
-        scanning = true; tree = nil; expanded = []; scanned = 0; scannedBytes = 0
+        scanning = true; tree = nil; largest = []; expanded = []; scanned = 0; scannedBytes = 0
         let target = root
         task = Task {
             let work = Task.detached {
@@ -24,6 +30,7 @@ import TidepoolCore
             let result = await withTaskCancellationHandler { try? await work.value } onCancel: { work.cancel() }
             if Task.isCancelled { return }
             tree = result
+            largest = result.map { DiskTree.largestFiles(in: $0) } ?? []
             scanning = false
         }
     }
@@ -34,13 +41,25 @@ import TidepoolCore
     var rows: [(node: Node, depth: Int)] {
         var out: [(Node, Int)] = []
         func add(_ node: Node, _ depth: Int) {
-            for child in node.children {
+            for child in sorted(node.children) {
                 out.append((child, depth))
                 if expanded.contains(child.id) { add(child, depth + 1) }
             }
         }
         if let tree { add(tree, 0) }
         return out
+    }
+
+    /// The scan already orders by size. The combined small-files row stays last otherwise.
+    func sorted(_ nodes: [Node]) -> [Node] {
+        switch sort {
+        case .size: nodes
+        case .name: nodes.sorted {
+            if $0.isSummary != $1.isSummary { return $1.isSummary }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        case .oldest: nodes.sorted { ($0.modified ?? .distantFuture) < ($1.modified ?? .distantFuture) }
+        }
     }
 
     func trash(_ node: Node) async {
@@ -52,6 +71,7 @@ import TidepoolCore
         var parent = node.parent
         parent?.children.removeAll { $0 === node }
         while let current = parent { current.bytes -= node.bytes; parent = current.parent }
+        if let tree { largest = DiskTree.largestFiles(in: tree) }
         objectWillChange.send()
     }
 }
@@ -80,7 +100,24 @@ struct ExploreView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let tree = model.tree {
                 if tree.unreadable { Text("Needs access to read this folder").foregroundStyle(Theme.sun) }
-                List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth).listRowBackground(Color.clear) }
+                HStack {
+                    Picker("View", selection: $model.mode) {
+                        ForEach(ExploreMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Spacer()
+                    if model.mode == .folders {
+                        Picker("Sort", selection: $model.sort) {
+                            ForEach(ExploreSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.fixedSize()
+                    }
+                }
+                Group {
+                    if model.mode == .folders {
+                        List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth).listRowBackground(Color.clear) }
+                    } else {
+                        List(model.largest) { fileRow($0).listRowBackground(Color.clear) }
+                    }
+                }
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .card()
@@ -112,6 +149,7 @@ struct ExploreView: View {
             Text(node.name).lineLimit(1).foregroundStyle(node.isSummary ? Theme.mist : Theme.foam)
             if node.unreadable { Text("needs access").font(.caption).foregroundStyle(Theme.sun) }
             Spacer()
+            dateText(node)
             Text(node.unreadable && node.children.isEmpty ? "—" : formatBytes(node.bytes)).monospacedDigit()
             // Drawn by hand: the system bar turns grey inside a list.
             Capsule().fill(Theme.poolHigh).frame(width: 120, height: 6)
@@ -123,13 +161,34 @@ struct ExploreView: View {
             guard node.isDirectory else { return }
             if open { model.expanded.remove(node.id) } else { model.expanded.insert(node.id) }
         }
-        .contextMenu {
-            if !node.isSummary {
-                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
-                Button("Move to Trash…") { pending = node }
-                    .disabled(Remover(home: userHome).checkUserChoice(node.url) != nil)
+        .contextMenu { if !node.isSummary { actions(node) } }
+    }
+
+    private func fileRow(_ node: Node) -> some View {
+        HStack {
+            Image(systemName: "doc").foregroundStyle(Theme.coral).frame(width: 18)
+            VStack(alignment: .leading) {
+                Text(node.name).lineLimit(1).truncationMode(.middle)
+                Text(((node.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath)
+                    .font(.caption).foregroundStyle(Theme.mist).lineLimit(1).truncationMode(.middle)
             }
+            Spacer()
+            dateText(node)
+            Text(formatBytes(node.bytes)).monospacedDigit().frame(width: 80, alignment: .trailing)
         }
+        .contentShape(Rectangle())
+        .contextMenu { actions(node) }
+    }
+
+    private func dateText(_ node: Node) -> some View {
+        Text(node.isSummary ? "" : node.modified?.formatted(date: .abbreviated, time: .omitted) ?? "")
+            .font(.caption).foregroundStyle(Theme.mist).monospacedDigit()
+    }
+
+    @ViewBuilder private func actions(_ node: Node) -> some View {
+        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
+        Button("Move to Trash…") { pending = node }
+            .disabled(Remover(home: userHome).checkUserChoice(node.url) != nil)
     }
 
     func choose() {

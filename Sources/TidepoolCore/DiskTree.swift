@@ -9,6 +9,8 @@ public final class Node: Identifiable, @unchecked Sendable {
     public var unreadable = false
     public weak var parent: Node?
     public var isSummary = false
+    /// For a folder, the newest change anywhere inside it.
+    public var modified: Date?
     public var id: String { isSummary ? path + "/:smaller-files" : path }
     public var url: URL { URL(fileURLWithPath: path) }
     init(name: String, path: String, isDirectory: Bool) {
@@ -26,6 +28,16 @@ private final class Progress: @unchecked Sendable {
         lock.lock(); files += count; bytes += size; let now = (files, bytes); lock.unlock()
         report(now.0, now.1)
     }
+}
+
+private func changed(_ info: stat) -> Date {
+    Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec))
+}
+
+private func newer(_ a: Date?, _ b: Date?) -> Date? {
+    guard let a else { return b }
+    guard let b else { return a }
+    return max(a, b)
 }
 
 public struct DiskTree: Sendable {
@@ -56,12 +68,25 @@ public struct DiskTree: Sendable {
             for _ in 0..<8 { addNext() }
             while let (node, small) = try await group.next() {
                 smallBytes += small
-                if let node { node.parent = top; top.children.append(node); top.bytes += node.bytes }
+                if let node { node.parent = top; top.children.append(node); top.bytes += node.bytes
+                    top.modified = newer(top.modified, node.modified) }
                 addNext()
             }
         }
         finish(top, smallBytes: smallBytes)
         return top
+    }
+
+    /// The biggest files anywhere under `root`, largest first. Files under 1 MB are not listed.
+    public static func largestFiles(in root: Node, limit: Int = 100) -> [Node] {
+        var files: [Node] = []
+        var folders = [root]
+        while let folder = folders.popLast() {
+            for child in folder.children where !child.isSummary {
+                if child.isDirectory { folders.append(child) } else { files.append(child) }
+            }
+        }
+        return Array(files.sorted { $0.bytes > $1.bytes }.prefix(limit))
     }
 
     /// Adds the combined small-files row and sorts largest first.
@@ -93,6 +118,7 @@ public struct DiskTree: Sendable {
             node.parent = stack[stack.count - 1].node
             stack[stack.count - 1].node.children.append(node)
             stack[stack.count - 1].node.bytes += node.bytes
+            stack[stack.count - 1].node.modified = newer(stack[stack.count - 1].node.modified, node.modified)
         }
 
         while let entry = fts_read(stream) {
@@ -106,6 +132,7 @@ public struct DiskTree: Sendable {
                 if Task.isCancelled { throw CancellationError() }
                 let node = Node(name: entryName, path: entryPath, isDirectory: true)
                 node.bytes = own
+                node.modified = info.map(changed)
                 // A mounted volume's folder stays listed but empty.
                 if let info, info.st_dev != device { node.bytes = 0; fts_set(stream, entry, FTS_SKIP) }
                 stack.append((node, 0))
@@ -123,11 +150,13 @@ public struct DiskTree: Sendable {
                 if own >= Self.smallFile {
                     let node = Node(name: entryName, path: entryPath, isDirectory: false)
                     node.bytes = own
+                    node.modified = changed(info)
                     emit(node)
                 } else if stack.isEmpty {
                     result = (nil, own)
                 } else {
                     stack[stack.count - 1].small += own
+                    stack[stack.count - 1].node.modified = newer(stack[stack.count - 1].node.modified, changed(info))
                 }
             }
         }

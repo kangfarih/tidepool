@@ -26,6 +26,8 @@ Lists what is in your Trash. **Put Back** appears for items Tidepool moved there
 
 ## Explore
 
+**Folders** shows the tree, sorted by size, name or oldest first. A folder's date is the newest change anywhere inside it. **Largest files** lists the 100 biggest files under the scanned folder; files under 1 MB are not listed.
+
 Scan your home folder, the whole disk or a folder you choose. Click a folder to open it. Right-click for **Reveal in Finder** or **Move to Trash**. Files under 1 MB are grouped as "smaller files".
 
 ## Apps
