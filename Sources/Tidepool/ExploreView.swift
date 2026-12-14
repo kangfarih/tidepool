@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import TidepoolCore
 
@@ -33,7 +34,9 @@ struct TrashQuestion {
     func loadSaved() {
         guard !loaded else { return }
         loaded = true
+        reading = true
         loading = Task {
+            defer { reading = false }
             let saved = await Task.detached { () -> (Node, URL, Date, [Node], [SearchEntry])? in
                 guard let found = ScanStore(home: userHome).load() else { return nil }
                 return (found.tree, found.root, found.date, DiskTree.largestFiles(in: found.tree), Search.index(found.tree))
@@ -97,6 +100,37 @@ struct TrashQuestion {
     }
     @Published var mode = ExploreMode.folders { didSet { picked = [:] } }
     private var loading: Task<Void, Never>?
+    @Published var reading = false
+    /// The file shown in Quick Look.
+    @Published var preview: URL?
+    /// The row under the pointer, which Space previews. Not published: hovering redraws nothing.
+    var hovered: Node?
+    private var keys: Any?
+
+    func look(_ node: Node) {
+        guard !node.isSummary else { return }
+        guard isSameItem(node) else { message = "\(node.name) was replaced or removed since the scan. Rescan to see what is there now."; return }
+        preview = node.url
+    }
+
+    func hover(_ node: Node, _ inside: Bool) {
+        if inside { hovered = node } else if hovered === node { hovered = nil }
+    }
+
+    /// Space previews the hovered row, except while typing or answering a question.
+    func watchSpace(_ on: Bool) {
+        if let keys { NSEvent.removeMonitor(keys) }
+        keys = nil
+        hovered = nil
+        guard on else { return }
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.keyCode == 49, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+                  let window = event.window, window === NSApp.mainWindow, window.attachedSheet == nil,
+                  !(window.firstResponder is NSText), self.preview == nil, let node = self.hovered else { return event }
+            self.look(node)
+            return nil
+        }
+    }
     private var loaded = false
     /// Worked out once per item, not on every redraw.
     private var refusals: [String: Bool] = [:]
@@ -317,6 +351,8 @@ struct ExploreView: View {
                     CrabLoader(label: "\(model.scanned) files, \(formatBytes(model.scannedBytes))")
                     Button("Cancel") { model.cancel() }.buttonStyle(.tideQuiet)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.reading && model.tree == nil {
+                ProgressView("Loading your last scan…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let tree = model.tree {
                 if tree.unreadable { Text("Needs access to read this folder").foregroundStyle(Theme.sun) }
                 HStack {
@@ -350,7 +386,7 @@ struct ExploreView: View {
                             List(model.matches) { fileRow($0).listRowBackground(Color.clear) }
                         }
                     } else if model.mode == .map, let folder = model.focus ?? model.tree {
-                        MapView(folder: folder, open: { model.focus = $0 }, trash: model.ask)
+                        MapView(folder: folder, open: { model.focus = $0 }, trash: model.ask, look: model.look, hover: model.hover)
                     } else if model.mode == .folders {
                         List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth).listRowBackground(Color.clear) }
                     } else {
@@ -388,7 +424,9 @@ struct ExploreView: View {
         } message: { question in
             Text("\(question.node.path)\n\(formatBytes(question.bytes))" + (model.itemLabel(question.node).map { "\n\($0.text)" } ?? "") + (question.warning.map { "\n\n⚠️ \($0)" } ?? ""))
         }
-        .onAppear { model.loadSaved() }
+        .onAppear { model.loadSaved(); model.watchSpace(true) }
+        .onDisappear { model.watchSpace(false) }
+        .quickLookPreview($model.preview)
         .sheet(item: $model.batch) { batch in
             BatchSheet(batch: batch) { Task { await model.trash(batch.allowed.map(\.node)) } }
         }
@@ -413,6 +451,7 @@ struct ExploreView: View {
             }
             if node.unreadable { Text("needs access").font(.caption).foregroundStyle(Theme.sun) }
             Spacer()
+            eye(node)
             dateText(node)
             Text(node.unreadable && node.children.isEmpty ? "—" : formatBytes(node.bytes)).monospacedDigit()
             // Drawn by hand: the system bar turns grey inside a list.
@@ -427,6 +466,7 @@ struct ExploreView: View {
         }
         .simultaneousGesture(TapGesture(count: 2).onEnded { if node.isDirectory { model.focus = node } })
         .contextMenu { if !node.isSummary { actions(node) } }
+        .onHover { model.hover(node, $0) }
     }
 
     private func fileRow(_ node: Node) -> some View {
@@ -447,11 +487,21 @@ struct ExploreView: View {
                     .font(.caption).foregroundStyle(Theme.mist).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
+            eye(node)
             dateText(node)
             Text(formatBytes(node.bytes)).monospacedDigit().frame(width: 80, alignment: .trailing)
         }
         .contentShape(Rectangle())
         .contextMenu { actions(node) }
+        .onHover { model.hover(node, $0) }
+    }
+
+    @ViewBuilder private func eye(_ node: Node) -> some View {
+        if !node.isSummary && !node.isDirectory {
+            Button { model.look(node) } label: { Image(systemName: "eye") }
+                .buttonStyle(.plain).foregroundStyle(Theme.mist).help("Quick Look (Space)")
+                .accessibilityLabel("Quick Look \(node.name)")
+        }
     }
 
     @ViewBuilder private func tick(_ node: Node) -> some View {
@@ -493,6 +543,7 @@ struct ExploreView: View {
     }
 
     @ViewBuilder private func actions(_ node: Node) -> some View {
+        Button("Quick Look") { model.look(node) }
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
         Button("Move to Trash…") { model.ask(node) }
             .disabled(model.checking || !model.canMove(node))

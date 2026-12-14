@@ -68,6 +68,8 @@ struct MapView: View {
     let folder: Node
     let open: (Node) -> Void
     let trash: (Node) -> Void
+    let look: (Node) -> Void
+    let hover: (Node, Bool) -> Void
 
     private static let limit = 60
 
@@ -113,8 +115,10 @@ struct MapView: View {
         .buttonStyle(.plain)
         .help("\(name) · \(formatBytes(bytes))" + (found.map { " · \($0.text)" } ?? ""))
         .accessibilityLabel("\(name), \(formatBytes(bytes))")
+        .onHover { if let node, !node.isSummary { hover(node, $0) } }
         .contextMenu {
             if let node, !node.isSummary {
+                Button("Quick Look") { look(node) }
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
                 Button("Move to Trash…") { trash(node) }
                     .disabled(Remover(home: userHome).checkUserChoice(node.url) != nil)
