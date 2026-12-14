@@ -11,6 +11,8 @@ public final class Node: Identifiable, @unchecked Sendable {
     public var isSummary = false
     /// For a folder, the newest change anywhere inside it.
     public var modified: Date?
+    /// Which file this was when scanned; 0 when not known.
+    var inode: UInt64 = 0
     public var id: String { isSummary ? path + "/:smaller-files" : path }
     public var url: URL { URL(fileURLWithPath: path) }
     init(name: String, path: String, isDirectory: Bool) {
@@ -133,6 +135,7 @@ public struct DiskTree: Sendable {
                 let node = Node(name: entryName, path: entryPath, isDirectory: true)
                 node.bytes = own
                 node.modified = info.map(changed)
+                node.inode = info.map { UInt64($0.st_ino) } ?? 0
                 // A mounted volume's folder stays listed but empty.
                 if let info, info.st_dev != device { node.bytes = 0; fts_set(stream, entry, FTS_SKIP) }
                 stack.append((node, 0))
@@ -151,6 +154,7 @@ public struct DiskTree: Sendable {
                     let node = Node(name: entryName, path: entryPath, isDirectory: false)
                     node.bytes = own
                     node.modified = changed(info)
+                    node.inode = UInt64(info.st_ino)
                     emit(node)
                 } else if stack.isEmpty {
                     result = (nil, own)

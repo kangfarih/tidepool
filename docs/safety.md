@@ -52,3 +52,5 @@ Every removal and refusal is written to `~/Library/Logs/Tidepool/removals.log`.
 - A file opened in the instant between the check and the removal is not noticed.
 - Only your own processes can be checked for open files.
 - There are no automated tests. Removal has had little real-world use.
+
+Explore measures an item again before asking: it refuses one that was replaced or removed since the scan, and says when its size changed. It checks once more right before moving it.

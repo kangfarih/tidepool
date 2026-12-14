@@ -96,3 +96,39 @@ private let home = URL(fileURLWithPath: "/Users/someone")
         #expect(outermost(["/a/b/c/d", "/a/b", "/a/bc", "/x"]) == ["/a/b", "/a/bc", "/x"])
     }
 }
+
+@Suite struct OutOfDateScans {
+    @Test func aChangedOrReplacedItemIsCaught() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tidepool-now-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("stuff"), withIntermediateDirectories: true)
+        try Data(count: 2_000_000).write(to: folder.appendingPathComponent("stuff/a"))
+        let stuff = try #require(try await DiskTree().scan(folder).children.first { $0.name == "stuff" })
+        #expect(currentState(stuff).refusal == nil && currentState(stuff).change == nil)
+        try Data(repeating: 1, count: 5_000_000).write(to: folder.appendingPathComponent("stuff/b"))
+        #expect(currentState(stuff).change != nil)
+        try FileManager.default.moveItem(atPath: stuff.path, toPath: stuff.path + "-old")
+        try FileManager.default.createDirectory(atPath: stuff.path, withIntermediateDirectories: false)
+        #expect(currentState(stuff).refusal != nil)
+        try FileManager.default.removeItem(atPath: stuff.path)
+        #expect(!isSameItem(stuff))
+    }
+
+    @Test func removedItemsStayGoneAndDeepTreesStillSave() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tidepool-scan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let top = Node(name: "top", path: "/top", isDirectory: true)
+        var parent = top
+        for _ in 0..<400 {
+            let child = Node(name: "d", path: parent.path + "/d", isDirectory: true)
+            child.bytes = 10; parent.children = [child]; parent = child
+        }
+        top.bytes = 10
+        let store = ScanStore(home: folder)
+        store.save(top, root: URL(fileURLWithPath: "/top"))
+        #expect(store.load() != nil)
+        store.markRemoved(["/top/d"])
+        let loaded = try #require(store.load())
+        #expect(loaded.tree.children.isEmpty && loaded.tree.bytes == 0)
+    }
+}

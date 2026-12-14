@@ -46,10 +46,11 @@ public func label(for url: URL, isDirectory: Bool, home: URL) -> ItemLabel? {
                 let parts = relative.dropFirst(root.count).split(separator: "/")
                 guard parts.count >= 2, item.subfolders.contains(String(parts[1])) else { continue }
             }
+            if item.note.contains("gone for good") { return ItemLabel(text: "old logs · do not come back", kind: .keep) }
             return ItemLabel(text: "cache · Clean can remove it", kind: .rebuilds)
         }
     }
-    if isDirectory && marker(for: url) != nil { return ItemLabel(text: "build folder", kind: .rebuilds) }
+    if isDirectory && marker(for: url) != nil { return ItemLabel(text: "build folder · may hold your own files", kind: .keep) }
     if isDirectory {
         return type == "photoslibrary" ? ItemLabel(text: "photo library · keep", kind: .keep) : nil
     }

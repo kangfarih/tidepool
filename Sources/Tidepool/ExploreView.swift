@@ -7,6 +7,7 @@ enum ExploreMode: String, CaseIterable { case folders = "Folders", largest = "La
 /// What one confirmation is about. The button acts on this and nothing else.
 struct TrashQuestion {
     let node: Node
+    let bytes: Int64
     let warning: String?
 }
 
@@ -28,17 +29,43 @@ struct TrashQuestion {
 
     var filtering: Bool { !query.isEmpty || filter != .all }
 
-    init() {
-        Task {
+    /// Read when Explore is first shown.
+    func loadSaved() {
+        guard !loaded else { return }
+        loaded = true
+        loading = Task {
             let saved = await Task.detached { () -> (Node, URL, Date, [Node], [SearchEntry])? in
                 guard let found = ScanStore(home: userHome).load() else { return nil }
                 return (found.tree, found.root, found.date, DiskTree.largestFiles(in: found.tree), Search.index(found.tree))
             }.value
-            // A scan started meanwhile wins.
-            guard let saved, tree == nil, !scanning else { return }
+            // A scan started or a Forget pressed meanwhile wins.
+            guard !Task.isCancelled, let saved, tree == nil, !scanning else { return }
             (tree, root, savedDate, largest, index) = saved
             search()
         }
+    }
+
+    func canMove(_ node: Node) -> Bool {
+        if let known = refusals[node.id] { return known }
+        let allowed = Remover(home: userHome).checkUserChoice(node.url) == nil
+        refusals[node.id] = allowed
+        return allowed
+    }
+
+    func itemLabel(_ node: Node) -> ItemLabel? {
+        if node.isSummary { return nil }
+        if let known = labels[node.id] { return known }
+        let found = label(for: node.url, isDirectory: node.isDirectory, home: userHome)
+        labels[node.id] = found
+        return found
+    }
+
+    /// Ticks changed while the check ran, so its answer is about the wrong items.
+    private func stopCheck() {
+        guard checking else { return }
+        check?.cancel()
+        check = nil
+        checking = false
     }
 
     /// Waits a moment for typing to stop, then searches off the main thread.
@@ -60,6 +87,8 @@ struct TrashQuestion {
     }
 
     func forgetSaved() {
+        loading?.cancel()
+        if scanning { cancel() }
         ScanStore(home: userHome).forget()
         guard savedDate != nil else { return }
         dropCheck()
@@ -67,10 +96,15 @@ struct TrashQuestion {
         search()
     }
     @Published var mode = ExploreMode.folders { didSet { picked = [:] } }
+    private var loading: Task<Void, Never>?
+    private var loaded = false
+    /// Worked out once per item, not on every redraw.
+    private var refusals: [String: Bool] = [:]
+    private var labels: [String: ItemLabel?] = [:]
     /// The folder that was opened; nil is the scanned folder itself.
     @Published var focus: Node? { didSet { picked = [:] } }
     /// Ticked items by id. Cleared whenever what is listed changes.
-    @Published var picked: [String: Node] = [:]
+    @Published var picked: [String: Node] = [:] { didSet { stopCheck() } }
     @Published var batch: Batch?
     @Published var largest: [Node] = []
     @Published var root = userHome
@@ -85,7 +119,11 @@ struct TrashQuestion {
     func scan() {
         task?.cancel()
         dropCheck()
+        loading?.cancel()
+        loaded = true
         order = [:]
+        refusals = [:]
+        labels = [:]
         scanning = true; tree = nil; focus = nil; largest = []; index = []; savedDate = nil; expanded = []
         search(); scanned = 0; scannedBytes = 0
         let target = root
@@ -121,19 +159,15 @@ struct TrashQuestion {
     /// Looks for an app using the item before asking. One question at a time.
     func ask(_ node: Node) {
         guard !checking, question == nil, batch == nil else { return }
-        // Saved results can name things that are gone by now.
-        guard identity(of: node.path) != nil else {
-            drop(node)
-            message = "\(node.name) is no longer there"
-            return
-        }
         checking = true
         let url = node.url
         check = Task {
-            let warning = await Task.detached { useWarning(url) }.value
+            let found = await Task.detached { (currentState(node), useWarning(url)) }.value
             if Task.isCancelled { return }
             checking = false
-            question = TrashQuestion(node: node, warning: warning)
+            if let refusal = found.0.refusal { message = "\(node.name) was \(refusal). Rescan to see what is there now."; return }
+            let notes = [found.0.change, found.1].compactMap { $0 }
+            question = TrashQuestion(node: node, bytes: found.0.bytes, warning: notes.isEmpty ? nil : notes.joined(separator: "\n\n"))
         }
     }
 
@@ -190,19 +224,20 @@ struct TrashQuestion {
 
     func askPicked() {
         guard !checking, question == nil, batch == nil, !picked.isEmpty else { return }
-        let gone = chosen.filter { identity(of: $0.path) == nil }
-        gone.forEach(drop)
-        if !gone.isEmpty { message = "\(gone.count) ticked items are no longer there"; return }
         let nodes = chosen
         checking = true
         let urls = nodes.map(\.url)
         check = Task {
             let found = await Task.detached {
-                (urls.map { Remover(home: userHome).checkUserChoice($0) }, useWarnings(urls))
+                (urls.map { Remover(home: userHome).checkUserChoice($0) }, nodes.map { currentState($0) }, useWarnings(urls))
             }.value
             if Task.isCancelled { return }
             checking = false
-            batch = Batch(items: nodes.indices.map { BatchItem(node: nodes[$0], refusal: found.0[$0], warning: found.1[$0]) })
+            batch = Batch(items: nodes.indices.map { i in
+                let notes = [found.1[i].change, found.2[i]].compactMap { $0 }
+                return BatchItem(node: nodes[i], bytes: found.1[i].bytes, refusal: found.1[i].refusal ?? found.0[i],
+                                 warning: notes.isEmpty ? nil : notes.joined(separator: " "))
+            })
         }
     }
 
@@ -212,31 +247,51 @@ struct TrashQuestion {
         Busy.removals += 1
         defer { Busy.removals -= 1 }
         var failed: [String] = []
+        var moved: [Node] = []
         for node in nodes {
-            let url = node.url, bytes = node.bytes
-            if let reason = await Task.detached(operation: { Remover(home: userHome).trashUserChoice(url, bytes: bytes) }).value {
-                failed.append("\(node.name): \(reason)")
-            } else {
-                drop(node)
-            }
+            let url = node.url
+            let reason = await Task.detached { () -> String? in
+                // Looked at once more, right before it moves.
+                guard isSameItem(node) else { return "replaced or removed since the scan" }
+                return Remover(home: userHome).trashUserChoice(url, bytes: allocatedSize(node.path).bytes)
+            }.value
+            if let reason { failed.append("\(node.name): \(reason)") } else { moved.append(node) }
         }
+        drop(moved)
         if !failed.isEmpty {
             message = failed.count == 1 ? failed[0] : "\(failed.count) items were not moved. \(failed[0])"
         }
     }
 
-    /// Takes an item out of every list.
-    private func drop(_ node: Node) {
-        func gone(_ path: String) -> Bool { path == node.path || path.hasPrefix(node.path + "/") }
-        if let open = focus, gone(open.path) { focus = node.parent === tree ? nil : node.parent }
+    /// Takes items out of every list, going through the long ones only once.
+    private func drop(_ nodes: [Node]) {
+        guard !nodes.isEmpty else { return }
+        let paths = Set(nodes.map(\.path))
+        func gone(_ path: String) -> Bool {
+            var current = path
+            while current.count > 1 {
+                if paths.contains(current) { return true }
+                current = (current as NSString).deletingLastPathComponent
+            }
+            return false
+        }
+        if let open = focus, gone(open.path) {
+            var up = open.parent
+            while let folder = up, gone(folder.path) { up = folder.parent }
+            focus = up === tree ? nil : up
+        }
+        for node in nodes {
+            var parent = node.parent
+            parent?.children.removeAll { $0 === node }
+            while let current = parent { current.bytes -= node.bytes; current.modified = Date(); parent = current.parent }
+        }
         picked = picked.filter { !gone($0.value.path) }
-        var parent = node.parent
-        parent?.children.removeAll { $0 === node }
-        while let current = parent { current.bytes -= node.bytes; current.modified = Date(); parent = current.parent }
         order = [:]
-        largest.removeAll { $0.path == node.path || $0.path.hasPrefix(node.path + "/") }
-        index.removeAll { $0.node.path == node.path || $0.node.path.hasPrefix(node.path + "/") }
-        matches.removeAll { $0.path == node.path || $0.path.hasPrefix(node.path + "/") }
+        largest.removeAll { gone($0.path) }
+        index.removeAll { gone($0.node.path) }
+        ScanStore(home: userHome).markRemoved(Array(paths))
+        // A search still running holds the old list.
+        search()
         objectWillChange.send()
     }
 }
@@ -331,8 +386,9 @@ struct ExploreView: View {
                 Task { await model.trash(question.node) }
             }
         } message: { question in
-            Text("\(question.node.path)\n\(formatBytes(question.node.bytes))" + (label(for: question.node.url, isDirectory: question.node.isDirectory, home: userHome).map { "\n\($0.text)" } ?? "") + (question.warning.map { "\n\n⚠️ \($0)" } ?? ""))
+            Text("\(question.node.path)\n\(formatBytes(question.bytes))" + (model.itemLabel(question.node).map { "\n\($0.text)" } ?? "") + (question.warning.map { "\n\n⚠️ \($0)" } ?? ""))
         }
+        .onAppear { model.loadSaved() }
         .sheet(item: $model.batch) { batch in
             BatchSheet(batch: batch) { Task { await model.trash(batch.allowed.map(\.node)) } }
         }
@@ -404,7 +460,7 @@ struct ExploreView: View {
         } else {
             Toggle("Select \(node.name)", isOn: Binding(get: { model.picked[node.id] != nil }, set: { _ in model.toggle(node) }))
                 .toggleStyle(.checkbox).labelsHidden().frame(width: 16)
-                .disabled(Remover(home: userHome).checkUserChoice(node.url) != nil)
+                .disabled(!model.canMove(node))
         }
     }
 
@@ -425,7 +481,7 @@ struct ExploreView: View {
     }
 
     @ViewBuilder private func labelText(_ node: Node) -> some View {
-        if !node.isSummary, let found = label(for: node.url, isDirectory: node.isDirectory, home: userHome) {
+        if let found = model.itemLabel(node) {
             Text(found.text).font(.caption).lineLimit(1)
                 .foregroundStyle(found.kind == .rebuilds ? Theme.mist : Theme.sun)
         }
@@ -439,7 +495,7 @@ struct ExploreView: View {
     @ViewBuilder private func actions(_ node: Node) -> some View {
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
         Button("Move to Trash…") { model.ask(node) }
-            .disabled(model.checking || Remover(home: userHome).checkUserChoice(node.url) != nil)
+            .disabled(model.checking || !model.canMove(node))
     }
 
     func choose() {

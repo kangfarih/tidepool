@@ -4,6 +4,8 @@ import TidepoolCore
 /// One line of the confirmation for several items.
 struct BatchItem: Identifiable {
     let node: Node
+    /// Measured just now, not taken from the scan.
+    let bytes: Int64
     let refusal: String?
     let warning: String?
     var id: String { node.id }
@@ -13,7 +15,7 @@ struct Batch: Identifiable {
     let id = UUID()
     let items: [BatchItem]
     var allowed: [BatchItem] { items.filter { $0.refusal == nil } }
-    var bytes: Int64 { allowed.reduce(0) { $0 + $1.node.bytes } }
+    var bytes: Int64 { allowed.reduce(0) { $0 + $1.bytes } }
 }
 
 struct BatchSheet: View {
@@ -50,7 +52,7 @@ struct BatchSheet: View {
                 Text((item.node.path as NSString).abbreviatingWithTildeInPath)
                     .lineLimit(1).truncationMode(.middle).strikethrough(item.refusal != nil)
                 Spacer()
-                Text(formatBytes(item.node.bytes)).monospacedDigit()
+                Text(formatBytes(item.bytes)).monospacedDigit()
             }
             if let refusal = item.refusal { Text("Will not be moved: \(refusal)").foregroundStyle(.secondary) }
             else {
