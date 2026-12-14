@@ -93,7 +93,7 @@ public struct Remover: Sendable {
                 }
                 let bytes = allocatedSize(url.path).bytes
                 do {
-                    if effective == .trash { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+                    if effective == .trash { try moveToTrash(url) }
                     else { try FileManager.default.removeItem(at: url) }
                     result.removed += 1
                     result.removedBytes += bytes
@@ -145,7 +145,7 @@ public struct Remover: Sendable {
             }
             let bytes = allocatedSize(folder.url.path).bytes
             do {
-                try FileManager.default.trashItem(at: folder.url, resultingItemURL: nil)
+                try moveToTrash(folder.url)
                 result.removed += 1; result.trashed += 1; result.removedBytes += bytes
                 write(.trash, bytes, "removed", folder.url)
             } catch {
@@ -181,7 +181,7 @@ public struct Remover: Sendable {
     public func trashUserChoice(_ url: URL, bytes: Int64) -> String? {
         if let reason = checkUserChoice(url) { write(.trash, 0, "refused: \(reason)", url); return reason }
         do {
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            try moveToTrash(url)
             write(.trash, bytes, "removed", url)
             return nil
         } catch {
@@ -216,7 +216,7 @@ public struct Remover: Sendable {
             }
             let bytes = allocatedSize(url.path).bytes
             do {
-                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                try moveToTrash(url)
                 result.removed += 1; result.removedBytes += bytes
                 write(.trash, bytes, "removed", url)
             } catch {

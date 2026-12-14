@@ -16,6 +16,10 @@
 
 In the review, open **Projects** and add the folder that holds your code. Tick build folders, or use **Select older than 30 days**. Your tools build or download them again the next time you need them.
 
+## Trash
+
+Lists what is in your Trash. **Put Back** appears for items Tidepool moved there itself, and never overwrites anything. Right-click for **Reveal in Finder**. **Empty Trash** deletes the listed items for good. Reading the Trash needs Full Disk Access, and Trash on external drives is not shown.
+
 ## Explore
 
 Scan your home folder, the whole disk or a folder you choose. Click a folder to open it. Right-click for **Reveal in Finder** or **Move to Trash**. Files under 1 MB are grouped as "smaller files".

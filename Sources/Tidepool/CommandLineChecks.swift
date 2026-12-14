@@ -68,6 +68,13 @@ enum CommandLineChecks {
             for (url, reason) in result.failures { print("refused \(url.path.suffix(30)): \(reason)") }
             for (title, reason) in result.skipped { print("skipped \(title): \(reason)") }
         #endif
+        #if DEBUG
+        case "--trash-check":
+            // Moves and deletes for real, so only ever inside a throwaway home folder.
+            guard userHome.path != URL(fileURLWithPath: NSHomeDirectoryForUser(NSUserName()) ?? "/").standardizedFileURL.path,
+                  userHome.lastPathComponent.hasPrefix(".tidepool-check") else { print("refused: use a throwaway HOME"); return true }
+            Remover(home: userHome).trashCheck()
+        #endif
         case "--rows" where args.count == 2:
             let top = try? await DiskTree().scan(URL(fileURLWithPath: args[1]).standardizedFileURL)
             let count = await MainActor.run { () -> Int in let m = ExploreModel(); m.tree = top; m.expanded = Set(top?.children.map(\.id) ?? []); return m.rows.count }

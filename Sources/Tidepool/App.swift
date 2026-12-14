@@ -46,7 +46,7 @@ struct TidepoolApp: App {
 
 struct RootView: View {
     enum Screen: String, CaseIterable, Identifiable {
-        case clean = "Clean", explore = "Explore", apps = "Apps", status = "Status", settings = "Settings"
+        case clean = "Clean", explore = "Explore", apps = "Apps", status = "Status", trash = "Trash", settings = "Settings"
         var id: Self { self }
         var symbol: String {
             switch self {
@@ -55,6 +55,7 @@ struct RootView: View {
             case .apps: "square.grid.2x2"
             case .status: "waveform.path.ecg"
             case .settings: "gearshape"
+            case .trash: "trash"
             }
         }
     }
@@ -64,6 +65,7 @@ struct RootView: View {
     @StateObject private var clean = CleanModel()
     @StateObject private var explore = ExploreModel()
     @StateObject private var apps = AppsModel()
+    @StateObject private var trash = TrashModel()
 
     var body: some View {
         VStack(spacing: 12) {
@@ -74,6 +76,7 @@ struct RootView: View {
                 case .explore: ExploreView(model: explore)
                 case .apps: AppsView(model: apps)
                 case .status: StatusView()
+                case .trash: TrashView(model: trash)
                 case .settings: SettingsView(updates: updates)
                 }
             }

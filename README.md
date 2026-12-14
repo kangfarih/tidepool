@@ -11,6 +11,7 @@ A small macOS app that shows what is taking up space, and clears developer cache
 | **Clean** | Finds rebuildable caches, installers and the Trash. You review and confirm before anything is removed. |
 | **Explore** | Shows folders by size. You can move items in your home folder to the Trash. |
 | **Apps** | Lists installed apps and uninstalls one together with its leftover files. |
+| **Trash** | Shows the Trash, puts back what Tidepool moved there, and empties it. |
 | **Status** | CPU, memory, disk, battery, network and the busiest processes. |
 
 ## Download
