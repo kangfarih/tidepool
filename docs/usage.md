@@ -26,6 +26,8 @@ Lists what is in your Trash. **Put Back** appears for items Tidepool moved there
 
 ## Explore
 
+Known items carry a label: a cache or build folder that can be rebuilt, something to keep, or something to remove from inside its own app. **No label means Tidepool does not know, not that it is safe to remove.** Search by name, or pick a **Type**; both list up to 200 matches from the scanned folder, files of 1 MB or more. Explore reopens with your last scan and shows when it was taken; **Settings → Forget Saved Scan** deletes it.
+
 **Folders** shows the tree, sorted by size, name or oldest first. A folder's date is the newest change anywhere inside it. **Largest files** lists the 100 biggest files under the scanned folder; files under 1 MB are not listed.
 
 Scan your home folder, the whole disk or a folder you choose. Click a folder to open it. Right-click for **Reveal in Finder** or **Move to Trash**. Files under 1 MB are grouped as "smaller files".

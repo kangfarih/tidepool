@@ -6,6 +6,7 @@ private let repository = "https://github.com/kangfarih/tidepool"
 struct SettingsView: View {
     @ObservedObject var updates: Updates
     let showSetup: () -> Void
+    let forgetScan: () -> Void
     // The same key as the box in Clean's review.
     @AppStorage("permanentDelete") private var permanent = false
 
@@ -33,6 +34,10 @@ struct SettingsView: View {
                 section("Cleaning") {
                     Toggle("Delete caches permanently", isOn: $permanent)
                     Text("Off moves them to the Trash. Installers always go to the Trash.").font(.caption).foregroundStyle(Theme.mist)
+                }
+                section("Explore") {
+                    Button("Forget Saved Scan", action: forgetScan).buttonStyle(.tideQuiet)
+                    Text("Explore keeps your last scan, with file names, on this Mac.").font(.caption).foregroundStyle(Theme.mist)
                 }
                 section("Setup") {
                     Button("Setup Checklist…", action: showSetup).buttonStyle(.tideQuiet)

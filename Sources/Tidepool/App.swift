@@ -79,7 +79,7 @@ struct RootView: View {
                 case .apps: AppsView(model: apps)
                 case .status: StatusView()
                 case .trash: TrashView(model: trash)
-                case .settings: SettingsView(updates: updates) { showingSetup = true }
+                case .settings: SettingsView(updates: updates, showSetup: { showingSetup = true }, forgetScan: explore.forgetSaved)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

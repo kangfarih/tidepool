@@ -19,6 +19,13 @@ enum CommandLineChecks {
         case "--check-trash" where args.count == 2:
             print(Remover(home: userHome).checkUserChoice(URL(fileURLWithPath: args[1])) ?? "allowed")
             print(useWarning(URL(fileURLWithPath: args[1])) ?? "none of your apps has it open")
+        case "--search" where args.count == 2:
+            let clock = ContinuousClock()
+            var index: [SearchEntry] = []
+            let loading = clock.measure { if let saved = ScanStore(home: userHome).load() { index = Search.index(saved.tree) } }
+            var found = 0
+            let searching = clock.measure { found = Search.results(index, query: args[1], filter: .all).count }
+            print("\(index.count) items, loaded in \(loading), \(found) found in \(searching)")
         case "--apps":
             let inventory = AppInventory(home: userHome)
             let commands = processCommands()

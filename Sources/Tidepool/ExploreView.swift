@@ -12,11 +12,60 @@ struct TrashQuestion {
 
 @MainActor final class ExploreModel: ObservableObject {
     @Published var sort = ExploreSort.size { didSet { order = [:] } }
+    @Published var query = "" { didSet { if query != oldValue { search() } } }
+    @Published var filter = TypeFilter.all { didSet { if filter != oldValue { search() } } }
+    @Published var matches: [Node] = []
+    @Published var searching = false
+    /// When the shown results were saved by an earlier run. Nil for a scan made now.
+    @Published var savedDate: Date?
+    private var index: [SearchEntry] = []
+    private var finding: Task<Void, Never>?
     @Published var question: TrashQuestion?
     @Published var checking = false
     private var check: Task<Void, Never>?
     /// Sorted children by folder, so a redraw does not sort again.
     private var order: [String: [Node]] = [:]
+
+    var filtering: Bool { !query.isEmpty || filter != .all }
+
+    init() {
+        Task {
+            let saved = await Task.detached { () -> (Node, URL, Date, [Node], [SearchEntry])? in
+                guard let found = ScanStore(home: userHome).load() else { return nil }
+                return (found.tree, found.root, found.date, DiskTree.largestFiles(in: found.tree), Search.index(found.tree))
+            }.value
+            // A scan started meanwhile wins.
+            guard let saved, tree == nil, !scanning else { return }
+            (tree, root, savedDate, largest, index) = saved
+            search()
+        }
+    }
+
+    /// Waits a moment for typing to stop, then searches off the main thread.
+    private func search() {
+        finding?.cancel()
+        matches = []
+        searching = filtering
+        guard filtering else { return }
+        let entries = index, text = query, type = filter
+        finding = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            if Task.isCancelled { return }
+            let work = Task.detached { Search.results(entries, query: text, filter: type) }
+            let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            if Task.isCancelled { return }
+            matches = found
+            searching = false
+        }
+    }
+
+    func forgetSaved() {
+        ScanStore(home: userHome).forget()
+        guard savedDate != nil else { return }
+        dropCheck()
+        tree = nil; largest = []; index = []; order = [:]; savedDate = nil
+        search()
+    }
     @Published var mode = ExploreMode.folders
     @Published var largest: [Node] = []
     @Published var root = userHome
@@ -32,20 +81,25 @@ struct TrashQuestion {
         task?.cancel()
         dropCheck()
         order = [:]
-        scanning = true; tree = nil; largest = []; expanded = []; scanned = 0; scannedBytes = 0
+        scanning = true; tree = nil; largest = []; index = []; savedDate = nil; expanded = []
+        search(); scanned = 0; scannedBytes = 0
         let target = root
         task = Task {
             let work = Task.detached {
                 let tree = try await DiskTree().scan(target) { files, bytes in
                     Task { @MainActor in self.scanned = files; self.scannedBytes = bytes }
                 }
-                return (tree, DiskTree.largestFiles(in: tree))
+                try Task.checkCancellation()
+                ScanStore(home: userHome).save(tree, root: target)
+                return (tree, DiskTree.largestFiles(in: tree), Search.index(tree))
             }
             let result = await withTaskCancellationHandler { try? await work.value } onCancel: { work.cancel() }
             if Task.isCancelled { return }
             tree = result?.0
             largest = result?.1 ?? []
+            index = result?.2 ?? []
             scanning = false
+            search()
         }
     }
 
@@ -61,6 +115,12 @@ struct TrashQuestion {
     /// Looks for an app using the item before asking. One question at a time.
     func ask(_ node: Node) {
         guard !checking, question == nil else { return }
+        // Saved results can name things that are gone by now.
+        guard identity(of: node.path) != nil else {
+            drop(node)
+            message = "\(node.name) is no longer there"
+            return
+        }
         checking = true
         let url = node.url
         check = Task {
@@ -104,11 +164,18 @@ struct TrashQuestion {
             message = reason
             return
         }
+        drop(node)
+    }
+
+    /// Takes an item out of every list.
+    private func drop(_ node: Node) {
         var parent = node.parent
         parent?.children.removeAll { $0 === node }
         while let current = parent { current.bytes -= node.bytes; current.modified = Date(); parent = current.parent }
         order = [:]
         largest.removeAll { $0.path == node.path || $0.path.hasPrefix(node.path + "/") }
+        index.removeAll { $0.node.path == node.path || $0.node.path.hasPrefix(node.path + "/") }
+        matches.removeAll { $0.path == node.path || $0.path.hasPrefix(node.path + "/") }
         objectWillChange.send()
     }
 }
@@ -137,18 +204,35 @@ struct ExploreView: View {
             } else if let tree = model.tree {
                 if tree.unreadable { Text("Needs access to read this folder").foregroundStyle(Theme.sun) }
                 HStack {
+                    TextField("Search names", text: $model.query).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+                    Picker("Type", selection: $model.filter) {
+                        ForEach(TypeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.fixedSize()
+                    Spacer()
+                    if let date = model.savedDate {
+                        Text("Scanned \(date.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(Theme.mist)
+                    }
+                }
+                HStack {
                     Picker("View", selection: $model.mode) {
                         ForEach(ExploreMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(model.filtering)
                     Spacer()
-                    if model.mode == .folders {
+                    if model.mode == .folders && !model.filtering {
                         Picker("Sort", selection: $model.sort) {
                             ForEach(ExploreSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.fixedSize()
                     }
                 }
                 Group {
-                    if model.mode == .folders {
+                    if model.filtering {
+                        if model.matches.isEmpty {
+                            Text(model.searching ? "Searching…" : "Nothing found. Files under 1 MB are not searched.")
+                                .foregroundStyle(Theme.mist).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            List(model.matches) { fileRow($0).listRowBackground(Color.clear) }
+                        }
+                    } else if model.mode == .folders {
                         List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth).listRowBackground(Color.clear) }
                     } else {
                         List(model.largest) { fileRow($0).listRowBackground(Color.clear) }
@@ -175,7 +259,7 @@ struct ExploreView: View {
                 Task { await model.trash(question.node) }
             }
         } message: { question in
-            Text("\(question.node.path)\n\(formatBytes(question.node.bytes))" + (question.warning.map { "\n\n⚠️ \($0)" } ?? ""))
+            Text("\(question.node.path)\n\(formatBytes(question.node.bytes))" + (label(for: question.node.url, isDirectory: question.node.isDirectory, home: userHome).map { "\n\($0.text)" } ?? "") + (question.warning.map { "\n\n⚠️ \($0)" } ?? ""))
         }
         .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {}
     }
@@ -189,6 +273,7 @@ struct ExploreView: View {
                 .padding(.leading, CGFloat(depth) * 16)
             Image(systemName: node.isDirectory ? "folder.fill" : "doc").foregroundStyle(Theme.coral).frame(width: 18)
             Text(node.name).lineLimit(1).foregroundStyle(node.isSummary ? Theme.mist : Theme.foam)
+            labelText(node)
             if node.unreadable { Text("needs access").font(.caption).foregroundStyle(Theme.sun) }
             Spacer()
             dateText(node)
@@ -208,9 +293,12 @@ struct ExploreView: View {
 
     private func fileRow(_ node: Node) -> some View {
         HStack {
-            Image(systemName: "doc").foregroundStyle(Theme.coral).frame(width: 18)
+            Image(systemName: node.isDirectory ? "folder.fill" : "doc").foregroundStyle(Theme.coral).frame(width: 18)
             VStack(alignment: .leading) {
-                Text(node.name).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 8) {
+                    Text(node.name).lineLimit(1).truncationMode(.middle)
+                    labelText(node)
+                }
                 Text(((node.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath)
                     .font(.caption).foregroundStyle(Theme.mist).lineLimit(1).truncationMode(.middle)
             }
@@ -220,6 +308,13 @@ struct ExploreView: View {
         }
         .contentShape(Rectangle())
         .contextMenu { actions(node) }
+    }
+
+    @ViewBuilder private func labelText(_ node: Node) -> some View {
+        if !node.isSummary, let found = label(for: node.url, isDirectory: node.isDirectory, home: userHome) {
+            Text(found.text).font(.caption).lineLimit(1)
+                .foregroundStyle(found.kind == .rebuilds ? Theme.mist : Theme.sun)
+        }
     }
 
     private func dateText(_ node: Node) -> some View {
