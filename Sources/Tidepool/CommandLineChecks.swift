@@ -18,6 +18,7 @@ enum CommandLineChecks {
             for node in top.children.prefix(20) { print("\(node.bytes / 1024) KB\t\(node.name)\(node.unreadable ? "  (needs access)" : "")") }
         case "--check-trash" where args.count == 2:
             print(Remover(home: userHome).checkUserChoice(URL(fileURLWithPath: args[1])) ?? "allowed")
+            print(useWarning(URL(fileURLWithPath: args[1])) ?? "no app has it open")
         case "--apps":
             let inventory = AppInventory(home: userHome)
             let commands = processCommands()

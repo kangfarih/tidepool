@@ -69,6 +69,16 @@ public func userOfFiles(_ urls: [URL], open: [String: String]) -> String? {
     return nil
 }
 
+/// What to tell the user before moving something that may be in use. Nil when nothing has it open.
+public func useWarning(_ url: URL) -> String? {
+    var path = url.standardizedFileURL.path
+    // A whole-disk scan names files by the data volume; lsof does not.
+    if path.hasPrefix("/System/Volumes/Data/") { path.removeFirst("/System/Volumes/Data".count) }
+    guard let open = openFiles() else { return "Tidepool could not check whether an app is using this." }
+    guard let command = userOfFiles([URL(fileURLWithPath: path)], open: open) else { return nil }
+    return "“\(command)” is using this now. Moving it can break that app or lose data. Quit it first."
+}
+
 /// Program file of every process, which stays right when a process renames itself.
 func executablePaths() -> [String] {
     var pids = [pid_t](repeating: 0, count: Int(max(proc_listallpids(nil, 0), 0)) + 64)

@@ -79,6 +79,7 @@ enum ExploreMode: String, CaseIterable { case folders = "Folders", largest = "La
 struct ExploreView: View {
     @ObservedObject var model: ExploreModel
     @State private var pending: Node?
+    @State private var warning: String?
 
     var body: some View {
         VStack(spacing: 10) {
@@ -133,8 +134,8 @@ struct ExploreView: View {
         .padding(.horizontal, 24).padding(.bottom, 12)
         .confirmationDialog("Move “\(pending?.name ?? "")” to Trash?",
                             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-            Button("Move to Trash", role: .destructive) { if let node = pending { Task { await model.trash(node) } }; pending = nil }
-        } message: { Text(pending.map { "\($0.path)\n\(formatBytes($0.bytes))" } ?? "") }
+            Button(warning == nil ? "Move to Trash" : "Move Anyway", role: .destructive) { if let node = pending { Task { await model.trash(node) } }; pending = nil }
+        } message: { Text(pending.map { "\($0.path)\n\(formatBytes($0.bytes))" + (warning.map { "\n\n⚠️ \($0)" } ?? "") } ?? "") }
         .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {}
     }
 
@@ -164,6 +165,15 @@ struct ExploreView: View {
         .contextMenu { if !node.isSummary { actions(node) } }
     }
 
+    /// Looks for an app using the item before asking.
+    private func ask(_ node: Node) {
+        let url = node.url
+        Task {
+            warning = await Task.detached { useWarning(url) }.value
+            pending = node
+        }
+    }
+
     private func fileRow(_ node: Node) -> some View {
         HStack {
             Image(systemName: "doc").foregroundStyle(Theme.coral).frame(width: 18)
@@ -187,7 +197,7 @@ struct ExploreView: View {
 
     @ViewBuilder private func actions(_ node: Node) -> some View {
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
-        Button("Move to Trash…") { pending = node }
+        Button("Move to Trash…") { ask(node) }
             .disabled(Remover(home: userHome).checkUserChoice(node.url) != nil)
     }
 
