@@ -18,6 +18,7 @@ import SwiftUI
 
     var available: Bool { controller != nil }
     func check() { controller?.checkForUpdates(nil) }
+    var lastCheck: Date? { controller?.updater.lastUpdateCheckDate }
 
     var automaticChecks: Bool {
         get { controller?.updater.automaticallyChecksForUpdates ?? false }
@@ -39,24 +40,5 @@ import SwiftUI
             }
             return true
         }
-    }
-}
-
-struct UpdateSettings: View {
-    @ObservedObject var updates: Updates
-
-    var body: some View {
-        Form {
-            if updates.available {
-                Toggle("Check for updates automatically", isOn: Binding(get: { updates.automaticChecks }, set: { updates.automaticChecks = $0 }))
-                Toggle("Install updates automatically", isOn: Binding(get: { updates.automaticInstall }, set: { updates.automaticInstall = $0 }))
-                    .disabled(!updates.automaticChecks)
-                Button("Check Now") { updates.check() }
-            } else {
-                Text("This build cannot update itself.")
-            }
-        }
-        .padding(24)
-        .frame(width: 380)
     }
 }

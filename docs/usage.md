@@ -30,6 +30,6 @@ Some folders need permission. macOS asks, or you can add Tidepool under System S
 
 ## Updates
 
-Choose **Tidepool → Check for Updates…**. Under **Tidepool → Settings** you can check automatically and install automatically.
+Choose **Tidepool → Check for Updates…**, or open the **Settings** tab (⌘,) to check now, check automatically or install automatically. The tab also holds the permanent delete option, the version and the removal log.
 
 Tidepool must be in Applications to update. After an update macOS may ask for folder access again. Version 0.1.0 cannot update itself: install the newer one by hand.

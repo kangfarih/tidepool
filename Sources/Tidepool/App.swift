@@ -18,6 +18,7 @@ import TidepoolCore
 
 struct TidepoolApp: App {
     @StateObject private var updates = Updates()
+    @State private var screen = RootView.Screen.clean
 
     init() {
         // Needed when started as a bare binary rather than from the .app bundle.
@@ -25,7 +26,7 @@ struct TidepoolApp: App {
     }
     var body: some Scene {
         WindowGroup("Tidepool") {
-            RootView()
+            RootView(screen: $screen, updates: updates)
                 .frame(minWidth: 800, minHeight: 520)
                 .preferredColorScheme(.dark)
                 .tint(Theme.coral)
@@ -33,17 +34,19 @@ struct TidepoolApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { screen = .settings }.keyboardShortcut(",")
+            }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { updates.check() }.disabled(!updates.available)
             }
         }
-        Settings { UpdateSettings(updates: updates) }
     }
 }
 
 struct RootView: View {
     enum Screen: String, CaseIterable, Identifiable {
-        case clean = "Clean", explore = "Explore", apps = "Apps", status = "Status"
+        case clean = "Clean", explore = "Explore", apps = "Apps", status = "Status", settings = "Settings"
         var id: Self { self }
         var symbol: String {
             switch self {
@@ -51,10 +54,12 @@ struct RootView: View {
             case .explore: "folder"
             case .apps: "square.grid.2x2"
             case .status: "waveform.path.ecg"
+            case .settings: "gearshape"
             }
         }
     }
-    @State private var screen = Screen.clean
+    @Binding var screen: Screen
+    let updates: Updates
     // Owned here so that results survive switching screens.
     @StateObject private var clean = CleanModel()
     @StateObject private var explore = ExploreModel()
@@ -69,6 +74,7 @@ struct RootView: View {
                 case .explore: ExploreView(model: explore)
                 case .apps: AppsView(model: apps)
                 case .status: StatusView()
+                case .settings: SettingsView(updates: updates)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
