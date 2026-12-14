@@ -17,7 +17,10 @@ struct InfoPanel: View {
             }
             Text((node.path as NSString).abbreviatingWithTildeInPath)
                 .font(.caption).foregroundStyle(Theme.mist).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
-            if let info = model.details {
+            if model.replaced {
+                Text("Replaced or removed since the scan. Rescan to see what is there now.")
+                    .foregroundStyle(Theme.sun).frame(maxHeight: .infinity, alignment: .top)
+            } else if let info = model.details {
                 ScrollView { facts(info).frame(maxWidth: .infinity, alignment: .leading) }
             } else {
                 ProgressView("Reading…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -25,7 +28,7 @@ struct InfoPanel: View {
             HStack {
                 Button("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }.buttonStyle(.tideQuiet)
                 Button("Move to Trash…") { model.ask(node) }.buttonStyle(.tide)
-                    .disabled(model.checking || !model.canMove(node))
+                    .disabled(model.checking || model.replaced || !model.canMove(node))
             }
         }
         .padding(12)
@@ -37,20 +40,22 @@ struct InfoPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             fact("What it is", info.whatItIs)
             fact("How to free it", info.howToFree)
+            fact("Before removing", info.note)
             fact("Size", model.detailBytes.map(formatBytes) ?? "Replaced or removed since the scan")
             fact("Made by", maker(info.madeBy))
             fact("Created", date(info.created))
-            fact("Last changed", date(info.changed))
+            fact(info.countStopped ? "Last changed (newest seen)" : "Last changed", date(info.changed))
             fact("In use now", info.inUse ?? "None of your apps has it open")
             if node.isDirectory && info.files == nil { fact("Contains", "Counting…") }
             if let files = info.files, let folders = info.folders {
-                fact("Contains", "\(info.countStopped ? "More than " : "")\(files) files, \(folders) folders")
+                fact("Contains", info.countIncomplete && files + folders == 0 ? "Needs access to look inside"
+                    : "\(info.countStopped || info.countIncomplete ? "At least " : "")\(files) files, \(folders) folders")
                 let largest = node.children.filter { !$0.isSummary }.sorted { $0.bytes > $1.bytes }.prefix(3)
                 if !largest.isEmpty { fact("Largest inside", largest.map { "\($0.name) · \(formatBytes($0.bytes))" }.joined(separator: "\n")) }
             }
             fact("Git project", info.gitProject.map { "\($0)" + (info.gitChanged.map { ", last used by Git \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "") })
-            fact("Model", info.modelName)
-            fact("Model maker", info.modelMaker)
+            fact("Model", info.modelName.map { String($0.prefix(80)) })
+            fact("Model maker", info.modelMaker.map { String($0.prefix(80)) })
             fact("Downloaded from", info.downloadedFrom)
             fact("Last opened", info.lastOpened.map { date($0) })
         }

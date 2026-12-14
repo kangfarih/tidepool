@@ -64,7 +64,11 @@ public func allocatedSize(_ path: String, links: LinkRegistry = LinkRegistry()) 
     var argv: [UnsafeMutablePointer<CChar>?] = [cPath, nil]
     guard let stream = fts_open(&argv, FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR, nil) else { return (0, true) }
     defer { fts_close(stream) }
+    var seen = 0
     while let entry = fts_read(stream) {
+        // Nobody waits for a cancelled measurement, and a big tree takes long.
+        seen += 1
+        if seen % 512 == 0 && Task.isCancelled { break }
         switch Int32(entry.pointee.fts_info) {
         case FTS_DP: continue
         case FTS_D where entry.pointee.fts_level > 0 && entry.pointee.fts_statp?.pointee.st_dev != entry.pointee.fts_parent?.pointee.fts_statp?.pointee.st_dev:

@@ -17,6 +17,8 @@ public enum Maker: Sendable, Equatable {
 public struct FileDetails: Sendable {
     public var whatItIs = ""
     public var howToFree: String?
+    /// A warning about removing it, for things that are not simply freed.
+    public var note: String?
     public var madeBy = Maker.unknown
     public var created: Date?
     public var changed: Date?
@@ -25,6 +27,8 @@ public struct FileDetails: Sendable {
     public var folders: Int?
     /// The folder held more than was looked at.
     public var countStopped = false
+    /// Some of the folder could not be read.
+    public var countIncomplete = false
     public var gitProject: String?
     public var gitChanged: Date?
     public var modelName: String?
@@ -33,7 +37,7 @@ public struct FileDetails: Sendable {
     public var lastOpened: Date?
 }
 
-public func fileDetails(_ url: URL, isDirectory: Bool, home: URL, contents: Bool = true, countLimit: Int = 200_000) -> FileDetails {
+public func fileDetails(_ url: URL, isDirectory: Bool, home: URL) -> FileDetails {
     var out = FileDetails()
     let item = MDItemCreate(nil, url.path as CFString)
     func recorded(_ name: CFString) -> Any? { item.flatMap { MDItemCopyAttribute($0, name) } }
@@ -44,7 +48,10 @@ public func fileDetails(_ url: URL, isDirectory: Bool, home: URL, contents: Bool
         // Labels read "what it is · what to do about it".
         let parts = found.text.components(separatedBy: " · ")
         out.whatItIs = parts[0].prefix(1).uppercased() + parts[0].dropFirst()
-        if parts.count > 1 { out.howToFree = parts[1].prefix(1).uppercased() + parts[1].dropFirst() }
+        if parts.count > 1 {
+            let rest = parts[1].prefix(1).uppercased() + parts[1].dropFirst()
+            if found.kind == .keep { out.note = rest } else { out.howToFree = rest }
+        }
     } else {
         out.whatItIs = kind
     }
@@ -72,19 +79,24 @@ public func fileDetails(_ url: URL, isDirectory: Bool, home: URL, contents: Bool
     }
     if url.pathExtension.lowercased() == "gguf" { (out.modelName, out.modelMaker) = ggufInfo(url) }
 
-    // Counting a big folder takes long, so it can be asked for separately.
-    if isDirectory && contents {
-        var files = 0, folders = 0
-        let walk = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey])
-        while let next = walk?.nextObject() as? URL {
-            if Task.isCancelled || files + folders >= countLimit { out.countStopped = true; break }
-            let info = try? next.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
-            if info?.isDirectory == true { folders += 1 } else { files += 1 }
-            if let date = info?.contentModificationDate, date > (out.changed ?? .distantPast) { out.changed = date }
-        }
-        out.files = files
-        out.folders = folders
+    return out
+}
+
+/// What is inside a folder. Separate from the rest, because it can take long.
+public func addContents(_ details: FileDetails, of url: URL, countLimit: Int = 200_000) -> FileDetails {
+    var out = details
+    var files = 0, folders = 0, failed = false
+    let walk = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+                                              errorHandler: { _, _ in failed = true; return true })
+    while let next = walk?.nextObject() as? URL {
+        if Task.isCancelled || files + folders >= countLimit { out.countStopped = true; break }
+        let info = try? next.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+        if info?.isDirectory == true { folders += 1 } else { files += 1 }
+        if let date = info?.contentModificationDate, date > (out.changed ?? .distantPast) { out.changed = date }
     }
+    out.files = files
+    out.folders = folders
+    out.countIncomplete = failed || walk == nil
     return out
 }
 
@@ -115,8 +127,11 @@ public func maker(fromLocation url: URL, home: URL) -> Maker {
 
 /// The nearest folder at or above the item that holds a Git repository, inside the home folder.
 func gitProject(holding url: URL, isDirectory: Bool, home: URL) -> URL? {
-    var folder = isDirectory ? url : url.deletingLastPathComponent()
-    while folder.path.count > home.path.count {
+    var path = url.path
+    if path.hasPrefix("/System/Volumes/Data/") { path.removeFirst("/System/Volumes/Data".count) }
+    var folder = URL(fileURLWithPath: path)
+    if !isDirectory { folder.deleteLastPathComponent() }
+    while folder.path.hasPrefix(home.path + "/") {
         if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) { return folder }
         folder.deleteLastPathComponent()
     }
@@ -140,7 +155,15 @@ func ggufInfo(_ url: URL) -> (name: String?, maker: String?) {
         defer { at += Int(length) }
         return data[at..<at + Int(length)]
     }
-    func text() -> String? { number(8).flatMap(take).map { String(decoding: $0.prefix(200), as: UTF8.self) } }
+    // Shown on screen, so nothing that could add lines or reorder text.
+    func text() -> String? {
+        number(8).flatMap(take).map { bytes in
+            let plain = String(decoding: bytes.prefix(200), as: UTF8.self).unicodeScalars.map {
+                [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) ? " " : Character($0)
+            }
+            return String(plain).split(separator: " ").joined(separator: " ")
+        }
+    }
     let sizes: [UInt64: UInt64] = [0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8]
     func skip(_ type: UInt64) -> Bool {
         if type == 8 { return number(8).flatMap(take) != nil }

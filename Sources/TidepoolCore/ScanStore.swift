@@ -40,6 +40,8 @@ private struct Saved: Codable {
 /// The last Explore scan, kept on this Mac only. It lists file names.
 public struct ScanStore: Sendable {
     static let maxDepth = 120
+    /// So that forgetting cannot slip in while a scan is being written.
+    private static let writing = NSLock()
     public let file: URL
     private var removedFile: URL { file.deletingPathExtension().appendingPathExtension("removed") }
     public init(home: URL) {
@@ -49,6 +51,8 @@ public struct ScanStore: Sendable {
     public func save(_ tree: Node, root: URL, date: Date = Date()) {
         guard let data = try? JSONEncoder().encode(Saved(date: date, root: root.path, tree: SavedNode(tree))) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        Self.writing.lock()
+        defer { Self.writing.unlock() }
         // A scan that was cancelled or forgotten meanwhile must not leave a file.
         guard !Task.isCancelled, (try? data.write(to: file, options: .atomic)) != nil else { return }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -88,6 +92,8 @@ public struct ScanStore: Sendable {
     }
 
     public func forget() {
+        Self.writing.lock()
+        defer { Self.writing.unlock() }
         try? FileManager.default.removeItem(at: file)
         try? FileManager.default.removeItem(at: removedFile)
     }

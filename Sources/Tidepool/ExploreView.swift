@@ -105,6 +105,8 @@ struct TrashQuestion {
     @Published var details: FileDetails?
     /// Measured now; nil when something else is at the path.
     @Published var detailBytes: Int64?
+    /// Something else is at that path now.
+    @Published var replaced = false
     private var reader: Task<Void, Never>?
 
     func showInfo(_ node: Node) {
@@ -113,20 +115,25 @@ struct TrashQuestion {
         info = node
         details = nil
         detailBytes = nil
+        replaced = false
         reader = Task {
-            // What is quick shows first; measuring and counting a folder follow.
+            // What is quick shows first; counting and measuring a folder follow.
             let first = await Task.detached {
-                fileDetails(node.url, isDirectory: node.isDirectory, home: userHome, contents: false)
+                isSameItem(node) ? fileDetails(node.url, isDirectory: node.isDirectory, home: userHome) : nil
             }.value
             if Task.isCancelled { return }
+            guard let first else { replaced = true; return }
             detailBytes = node.bytes
             details = first
-            let work = Task.detached {
-                (node.isDirectory ? fileDetails(node.url, isDirectory: true, home: userHome) : first, currentState(node))
+            guard node.isDirectory else {
+                detailBytes = await Task.detached { currentState(node) }.value.bytes
+                return
             }
+            let work = Task.detached { (addContents(first, of: node.url), currentState(node)) }
             let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             if Task.isCancelled { return }
-            detailBytes = found.1.refusal == nil ? found.1.bytes : nil
+            if found.1.refusal != nil { replaced = true; return }
+            detailBytes = found.1.bytes
             details = found.0
         }
     }
@@ -144,7 +151,7 @@ struct TrashQuestion {
     /// The folder that was opened; nil is the scanned folder itself.
     @Published var focus: Node? { didSet { picked = [:] } }
     /// Ticked items by id. Cleared whenever what is listed changes.
-    @Published var picked: [String: Node] = [:] { didSet { stopCheck() } }
+    @Published var picked: [String: Node] = [:] { didSet { if picked.keys != oldValue.keys { stopCheck() } } }
     @Published var batch: Batch?
     @Published var largest: [Node] = []
     @Published var root = userHome
@@ -203,7 +210,8 @@ struct TrashQuestion {
         checking = true
         let url = node.url
         check = Task {
-            let found = await Task.detached { (currentState(node), useWarning(url)) }.value
+            let work = Task.detached { (currentState(node), useWarning(url)) }
+            let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             if Task.isCancelled { return }
             checking = false
             if let refusal = found.0.refusal { message = "\(node.name) was \(refusal). Rescan to see what is there now."; return }
@@ -269,9 +277,10 @@ struct TrashQuestion {
         checking = true
         let urls = nodes.map(\.url)
         check = Task {
-            let found = await Task.detached {
+            let work = Task.detached {
                 (urls.map { Remover(home: userHome).checkUserChoice($0) }, nodes.map { currentState($0) }, useWarnings(urls))
-            }.value
+            }
+            let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             if Task.isCancelled { return }
             checking = false
             batch = Batch(items: nodes.indices.map { i in
@@ -282,19 +291,18 @@ struct TrashQuestion {
         }
     }
 
-    func trash(_ node: Node) async { await trash([node]) }
-
-    func trash(_ nodes: [Node]) async {
+    /// Takes each item with the size just measured, for the log.
+    func trash(_ items: [(node: Node, bytes: Int64)]) async {
         Busy.removals += 1
         defer { Busy.removals -= 1 }
         var failed: [String] = []
         var moved: [Node] = []
-        for node in nodes {
+        for (node, bytes) in items {
             let url = node.url
             let reason = await Task.detached { () -> String? in
                 // Looked at once more, right before it moves.
                 guard isSameItem(node) else { return "replaced or removed since the scan" }
-                return Remover(home: userHome).trashUserChoice(url, bytes: allocatedSize(node.path).bytes)
+                return Remover(home: userHome).trashUserChoice(url, bytes: bytes)
             }.value
             if let reason { failed.append("\(node.name): \(reason)") } else { moved.append(node) }
         }
@@ -430,14 +438,14 @@ struct ExploreView: View {
                             isPresented: Binding(get: { model.question != nil }, set: { if !$0 { model.question = nil } }),
                             presenting: model.question) { question in
             Button(question.warning == nil ? "Move to Trash" : "Move Anyway", role: .destructive) {
-                Task { await model.trash(question.node) }
+                Task { await model.trash([(question.node, question.bytes)]) }
             }
         } message: { question in
             Text("\(question.node.path)\n\(formatBytes(question.bytes))" + (model.itemLabel(question.node).map { "\n\($0.text)" } ?? "") + (question.warning.map { "\n\n⚠️ \($0)" } ?? ""))
         }
         .onAppear { model.loadSaved() }
         .sheet(item: $model.batch) { batch in
-            BatchSheet(batch: batch) { Task { await model.trash(batch.allowed.map(\.node)) } }
+            BatchSheet(batch: batch) { Task { await model.trash(batch.allowed.map { ($0.node, $0.bytes) }) } }
         }
         .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {}
     }
