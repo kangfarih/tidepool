@@ -94,11 +94,41 @@ struct TrashQuestion {
         ScanStore(home: userHome).forget()
         guard savedDate != nil else { return }
         dropCheck()
+        closeInfo()
         tree = nil; focus = nil; largest = []; index = []; order = [:]; savedDate = nil
         search()
     }
     @Published var mode = ExploreMode.folders { didSet { picked = [:] } }
     private var loading: Task<Void, Never>?
+    /// The item whose details are shown.
+    @Published var info: Node?
+    @Published var details: FileDetails?
+    /// Measured now; nil when something else is at the path.
+    @Published var detailBytes: Int64?
+    private var reader: Task<Void, Never>?
+
+    func showInfo(_ node: Node) {
+        guard !node.isSummary else { return }
+        reader?.cancel()
+        info = node
+        details = nil
+        detailBytes = nil
+        reader = Task {
+            let work = Task.detached {
+                (fileDetails(node.url, isDirectory: node.isDirectory, home: userHome), currentState(node))
+            }
+            let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            if Task.isCancelled { return }
+            detailBytes = found.1.refusal == nil ? found.1.bytes : nil
+            details = found.0
+        }
+    }
+
+    func closeInfo() {
+        reader?.cancel()
+        info = nil
+        details = nil
+    }
     @Published var reading = false
     private var loaded = false
     /// Worked out once per item, not on every redraw.
@@ -124,6 +154,7 @@ struct TrashQuestion {
         dropCheck()
         loading?.cancel()
         loaded = true
+        closeInfo()
         order = [:]
         refusals = [:]
         labels = [:]
@@ -289,6 +320,7 @@ struct TrashQuestion {
             while let current = parent { current.bytes -= node.bytes; current.modified = Date(); parent = current.parent }
         }
         picked = picked.filter { !gone($0.value.path) }
+        if let shown = info, gone(shown.path) { closeInfo() }
         order = [:]
         largest.removeAll { gone($0.path) }
         index.removeAll { gone($0.node.path) }
@@ -346,6 +378,7 @@ struct ExploreView: View {
                         }.fixedSize()
                     }
                 }
+                HStack(spacing: 10) {
                 Group {
                     if model.filtering {
                         if model.matches.isEmpty {
@@ -355,7 +388,7 @@ struct ExploreView: View {
                             List(model.matches) { fileRow($0).listRowBackground(Color.clear) }
                         }
                     } else if model.mode == .map, let folder = model.focus ?? model.tree {
-                        MapView(folder: folder, open: { model.focus = $0 }, trash: model.ask)
+                        MapView(folder: folder, open: { model.focus = $0 }, trash: model.ask, info: model.showInfo)
                     } else if model.mode == .folders {
                         List(model.rows, id: \.node.id) { row($0.node, depth: $0.depth).listRowBackground(Color.clear) }
                     } else {
@@ -365,6 +398,8 @@ struct ExploreView: View {
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .card()
+                if let shown = model.info { InfoPanel(model: model, node: shown) }
+                }
                 HStack {
                     Text(model.checking ? "Checking whether it is in use…" : "Total \(formatBytes((model.focus ?? tree).bytes))")
                         .foregroundStyle(Theme.mist).monospacedDigit()
@@ -418,12 +453,15 @@ struct ExploreView: View {
             }
             if node.unreadable { Text("needs access").font(.caption).foregroundStyle(Theme.sun) }
             Spacer()
-            dateText(node)
+            infoButton(node)
+            if model.info == nil { dateText(node) }
             Text(node.unreadable && node.children.isEmpty ? "—" : formatBytes(node.bytes)).monospacedDigit()
             // Drawn by hand: the system bar turns grey inside a list.
-            Capsule().fill(Theme.poolHigh).frame(width: 120, height: 6)
-                .overlay(alignment: .leading) { Capsule().fill(Theme.coral).frame(width: 120 * min(max(share, 0), 1)) }
-                .accessibilityHidden(true)
+            if model.info == nil {
+                Capsule().fill(Theme.poolHigh).frame(width: 120, height: 6)
+                    .overlay(alignment: .leading) { Capsule().fill(Theme.coral).frame(width: 120 * min(max(share, 0), 1)) }
+                    .accessibilityHidden(true)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -452,11 +490,20 @@ struct ExploreView: View {
                     .font(.caption).foregroundStyle(Theme.mist).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            dateText(node)
+            infoButton(node)
+            if model.info == nil { dateText(node) }
             Text(formatBytes(node.bytes)).monospacedDigit().frame(width: 80, alignment: .trailing)
         }
         .contentShape(Rectangle())
         .contextMenu { actions(node) }
+    }
+
+    @ViewBuilder private func infoButton(_ node: Node) -> some View {
+        if !node.isSummary {
+            Button { model.showInfo(node) } label: { Image(systemName: model.info === node ? "info.circle.fill" : "info.circle") }
+                .buttonStyle(.plain).foregroundStyle(model.info === node ? Theme.coral : Theme.mist).help("Get Info")
+                .accessibilityLabel("Get info on \(node.name)")
+        }
     }
 
     @ViewBuilder private func tick(_ node: Node) -> some View {
@@ -498,6 +545,7 @@ struct ExploreView: View {
     }
 
     @ViewBuilder private func actions(_ node: Node) -> some View {
+        Button("Get Info") { model.showInfo(node) }
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
         Button("Move to Trash…") { model.ask(node) }
             .disabled(model.checking || !model.canMove(node))
