@@ -1,7 +1,8 @@
 #!/bin/bash
 # Usage: scripts/release.sh <version>
 # Builds the committed code in a clean copy and writes dist/: the disk image,
-# the update zip and, when the signing key is in your Keychain, appcast.xml.
+# the update zip and appcast.xml, signed with the key in your Keychain
+# (or in the file named by ED_KEY_FILE).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version="${1:?usage: scripts/release.sh <version>}"
@@ -28,6 +29,6 @@ hdiutil create -quiet -volname "Tidepool $version" -srcfolder "$work/dmg" -forma
 
 "$work/src/.build/artifacts/sparkle/Sparkle/bin/generate_appcast" \
   --download-url-prefix "https://github.com/kangfarih/tidepool/releases/download/v$version/" \
-  --maximum-versions 1 --maximum-deltas 0 "$work/feed"
+  --maximum-versions 1 --maximum-deltas 0 ${ED_KEY_FILE:+--ed-key-file "$ED_KEY_FILE"} "$work/feed"
 cp "$work/feed/Tidepool-$version.zip" "$work/feed/appcast.xml" "$repo/dist/"
 ls -l "$repo/dist"

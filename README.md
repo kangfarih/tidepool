@@ -1,6 +1,6 @@
 # Tidepool
 
-A small macOS app that shows what is taking up space, and clears developer caches with care. Built with SwiftUI, no third-party packages.
+A small macOS app that shows what is taking up space, and clears developer caches with care. Built with SwiftUI. Updates use [Sparkle](https://sparkle-project.org).
 
 > Early version (0.1). Read [what it removes](docs/safety.md) before you clean anything.
 
@@ -15,7 +15,7 @@ A small macOS app that shows what is taking up space, and clears developer cache
 
 ## Download
 
-Get the zip from the [latest release](https://github.com/kangfarih/tidepool/releases/latest), unzip it and move `Tidepool.app` to Applications.
+Get the `.dmg` from the [latest release](https://github.com/kangfarih/tidepool/releases/latest), open it and drag Tidepool onto Applications.
 
 The app is not notarized by Apple, so macOS blocks it the first time. Try to open it, then go to System Settings → Privacy & Security and press **Open Anyway**. If you would rather not, build it from source.
 

@@ -32,3 +32,19 @@ The icon is drawn by `scripts/icon.swift`.
 ## Adding a cleanup item
 
 Add a row to `Catalog.swift`. Add only folders that the owning tool rebuilds or downloads again, and name the app or process that must not be running.
+
+## Releasing
+
+Once only, create the signing key. It is stored in your Keychain:
+
+```bash
+.build/artifacts/sparkle/Sparkle/bin/generate_keys
+```
+
+Put the public key it prints into `Info.plist` as `SUPublicEDKey`. Keep a backup of the private key (`generate_keys -x <file>`, stored somewhere safe and never in the repository). Without it, installed copies can no longer be updated.
+
+For each release:
+
+1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `Info.plist`, then commit.
+2. Run `scripts/release.sh <version>`.
+3. Create the GitHub release `v<version>` and attach the `.dmg`, `.zip` and `appcast.xml` from `dist/`.

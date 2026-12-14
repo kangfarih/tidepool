@@ -27,3 +27,9 @@ Updates every two seconds while the screen is open. "Disk free" includes space m
 ## Access
 
 Some folders need permission. macOS asks, or you can add Tidepool under System Settings → Privacy & Security → Full Disk Access.
+
+## Updates
+
+Choose **Tidepool → Check for Updates…**. Under **Tidepool → Settings** you can check automatically and install automatically.
+
+Tidepool must be in Applications to update. After an update macOS may ask for folder access again. Version 0.1.0 cannot update itself: install the newer one by hand.
