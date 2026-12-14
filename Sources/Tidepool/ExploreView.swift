@@ -4,8 +4,19 @@ import TidepoolCore
 enum ExploreSort: String, CaseIterable { case size = "Size", name = "Name", oldest = "Oldest first" }
 enum ExploreMode: String, CaseIterable { case folders = "Folders", largest = "Largest files" }
 
+/// What one confirmation is about. The button acts on this and nothing else.
+struct TrashQuestion {
+    let node: Node
+    let warning: String?
+}
+
 @MainActor final class ExploreModel: ObservableObject {
-    @Published var sort = ExploreSort.size
+    @Published var sort = ExploreSort.size { didSet { order = [:] } }
+    @Published var question: TrashQuestion?
+    @Published var checking = false
+    private var check: Task<Void, Never>?
+    /// Sorted children by folder, so a redraw does not sort again.
+    private var order: [String: [Node]] = [:]
     @Published var mode = ExploreMode.folders
     @Published var largest: [Node] = []
     @Published var root = userHome
@@ -19,29 +30,54 @@ enum ExploreMode: String, CaseIterable { case folders = "Folders", largest = "La
 
     func scan() {
         task?.cancel()
+        dropCheck()
+        order = [:]
         scanning = true; tree = nil; largest = []; expanded = []; scanned = 0; scannedBytes = 0
         let target = root
         task = Task {
             let work = Task.detached {
-                try await DiskTree().scan(target) { files, bytes in
+                let tree = try await DiskTree().scan(target) { files, bytes in
                     Task { @MainActor in self.scanned = files; self.scannedBytes = bytes }
                 }
+                return (tree, DiskTree.largestFiles(in: tree))
             }
             let result = await withTaskCancellationHandler { try? await work.value } onCancel: { work.cancel() }
             if Task.isCancelled { return }
-            tree = result
-            largest = result.map { DiskTree.largestFiles(in: $0) } ?? []
+            tree = result?.0
+            largest = result?.1 ?? []
             scanning = false
         }
     }
 
-    func cancel() { task?.cancel(); scanning = false }
+    func cancel() { task?.cancel(); dropCheck(); scanning = false }
+
+    private func dropCheck() {
+        check?.cancel()
+        check = nil
+        checking = false
+        question = nil
+    }
+
+    /// Looks for an app using the item before asking. One question at a time.
+    func ask(_ node: Node) {
+        guard !checking, question == nil else { return }
+        checking = true
+        let url = node.url
+        check = Task {
+            let warning = await Task.detached { useWarning(url) }.value
+            if Task.isCancelled { return }
+            checking = false
+            question = TrashQuestion(node: node, warning: warning)
+        }
+    }
 
     /// Visible rows, depth first through the expanded folders.
     var rows: [(node: Node, depth: Int)] {
         var out: [(Node, Int)] = []
         func add(_ node: Node, _ depth: Int) {
-            for child in sorted(node.children) {
+            let children = order[node.id] ?? sorted(node.children)
+            order[node.id] = children
+            for child in children {
                 out.append((child, depth))
                 if expanded.contains(child.id) { add(child, depth + 1) }
             }
@@ -70,16 +106,15 @@ enum ExploreMode: String, CaseIterable { case folders = "Folders", largest = "La
         }
         var parent = node.parent
         parent?.children.removeAll { $0 === node }
-        while let current = parent { current.bytes -= node.bytes; parent = current.parent }
-        if let tree { largest = DiskTree.largestFiles(in: tree) }
+        while let current = parent { current.bytes -= node.bytes; current.modified = Date(); parent = current.parent }
+        order = [:]
+        largest.removeAll { $0.path == node.path || $0.path.hasPrefix(node.path + "/") }
         objectWillChange.send()
     }
 }
 
 struct ExploreView: View {
     @ObservedObject var model: ExploreModel
-    @State private var pending: Node?
-    @State private var warning: String?
 
     var body: some View {
         VStack(spacing: 10) {
@@ -122,7 +157,8 @@ struct ExploreView: View {
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .card()
-                Text("Total \(formatBytes(tree.bytes))").foregroundStyle(Theme.mist).monospacedDigit()
+                Text(model.checking ? "Checking whether it is in use…" : "Total \(formatBytes(tree.bytes))")
+                    .foregroundStyle(Theme.mist).monospacedDigit()
             } else {
                 VStack(spacing: 14) {
                     RippleHero(symbol: "folder")
@@ -132,10 +168,15 @@ struct ExploreView: View {
             }
         }
         .padding(.horizontal, 24).padding(.bottom, 12)
-        .confirmationDialog("Move “\(pending?.name ?? "")” to Trash?",
-                            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-            Button(warning == nil ? "Move to Trash" : "Move Anyway", role: .destructive) { if let node = pending { Task { await model.trash(node) } }; pending = nil }
-        } message: { Text(pending.map { "\($0.path)\n\(formatBytes($0.bytes))" + (warning.map { "\n\n⚠️ \($0)" } ?? "") } ?? "") }
+        .confirmationDialog("Move “\(model.question?.node.name ?? "")” to Trash?",
+                            isPresented: Binding(get: { model.question != nil }, set: { if !$0 { model.question = nil } }),
+                            presenting: model.question) { question in
+            Button(question.warning == nil ? "Move to Trash" : "Move Anyway", role: .destructive) {
+                Task { await model.trash(question.node) }
+            }
+        } message: { question in
+            Text("\(question.node.path)\n\(formatBytes(question.node.bytes))" + (question.warning.map { "\n\n⚠️ \($0)" } ?? ""))
+        }
         .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {}
     }
 
@@ -165,15 +206,6 @@ struct ExploreView: View {
         .contextMenu { if !node.isSummary { actions(node) } }
     }
 
-    /// Looks for an app using the item before asking.
-    private func ask(_ node: Node) {
-        let url = node.url
-        Task {
-            warning = await Task.detached { useWarning(url) }.value
-            pending = node
-        }
-    }
-
     private func fileRow(_ node: Node) -> some View {
         HStack {
             Image(systemName: "doc").foregroundStyle(Theme.coral).frame(width: 18)
@@ -197,8 +229,8 @@ struct ExploreView: View {
 
     @ViewBuilder private func actions(_ node: Node) -> some View {
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
-        Button("Move to Trash…") { ask(node) }
-            .disabled(Remover(home: userHome).checkUserChoice(node.url) != nil)
+        Button("Move to Trash…") { model.ask(node) }
+            .disabled(model.checking || Remover(home: userHome).checkUserChoice(node.url) != nil)
     }
 
     func choose() {

@@ -28,7 +28,7 @@ Nothing is searched until you add a folder. A build folder is offered only when 
 
 ## Explore
 
-Before asking, Tidepool looks for an app that has the item open and warns you. You can still move it. A file that no app has open right now gets no warning, even if an app depends on it.
+Before asking, Tidepool looks for an app that has the item open and warns you. You can still move it. A file that none of your apps has open right now gets no warning, even if an app depends on it. Files held by system services or other users cannot be seen.
 
 Trash only, and only inside your home folder. Keychains, Mail, Messages, Photos, iCloud Drive, Preferences, Containers, `.ssh`, `.gnupg`, `.aws` and the top levels of `Library` are refused.
 
